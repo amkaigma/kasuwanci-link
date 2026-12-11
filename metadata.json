@@ -1,0 +1,6 @@
+{
+  "name": "Kasuwanci Link",
+  "description": "Digital business platform helping small businesses in Yola and across Adamawa State, Nigeria establish a professional online presence, display products, and receive customer orders through WhatsApp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
