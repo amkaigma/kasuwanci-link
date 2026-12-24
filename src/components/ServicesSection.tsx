@@ -27,17 +27,7 @@ export function ServicesSection({ onSelectService }: ServicesSectionProps) {
         {/* Asymmetric Grid */}
         <div className="grid grid-cols-1 md:grid-cols-6 gap-6">
           {SERVICES_LIST.map((service, index) => {
-            const isWide = index === 1 || index === 2;
-            const colSpanClass =
-              index === 0
-                ? 'md:col-span-3'
-                : index === 1
-                ? 'md:col-span-3'
-                : index === 2
-                ? 'md:col-span-2'
-                : isWide
-                ? 'md:col-span-2'
-                : 'md:col-span-2';
+            const colSpanClass = index < 2 ? 'md:col-span-3' : 'md:col-span-2';
 
             return (
               <article

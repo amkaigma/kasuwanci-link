@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { Menu, X } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { BrandMark } from './BrandMark';
 
 interface NavbarProps {
   onNavigate: (sectionId: string) => void;
+  onNavigateRoute: (path: string) => void;
 }
 
 const NAV_ITEMS = [
@@ -14,12 +16,18 @@ const NAV_ITEMS = [
   { label: 'Contact', target: 'contact' },
 ];
 
-export function Navbar({ onNavigate }: NavbarProps) {
+export function Navbar({ onNavigate, onNavigateRoute }: NavbarProps) {
+  const { user } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const handleLinkClick = (target: string) => {
     setMobileOpen(false);
     onNavigate(target);
+  };
+
+  const handleRouteClick = (path: string) => {
+    setMobileOpen(false);
+    onNavigateRoute(path);
   };
 
   return (
@@ -62,10 +70,10 @@ export function Navbar({ onNavigate }: NavbarProps) {
         <div className="flex items-center gap-3 shrink-0">
           <button
             type="button"
-            onClick={() => handleLinkClick('contact')}
+            onClick={() => handleRouteClick(user ? '/dashboard' : '/login')}
             className="hidden sm:inline-flex items-center justify-center px-5 py-2.5 text-sm font-semibold text-[#FAF7F0] bg-[#0F2E22] hover:bg-[#174030] rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B88A38]"
           >
-            Get Started
+            {user ? 'Dashboard' : 'Owner Portal'}
           </button>
 
           <button
@@ -99,10 +107,17 @@ export function Navbar({ onNavigate }: NavbarProps) {
             ))}
             <button
               type="button"
-              onClick={() => handleLinkClick('contact')}
+              onClick={() => handleRouteClick('/shops')}
+              className="flex items-center min-h-11 px-3 rounded-lg text-base font-medium text-[#13221B] hover:bg-[#0F2E22]/5 transition-colors text-left cursor-pointer"
+            >
+              Browse Live Shops
+            </button>
+            <button
+              type="button"
+              onClick={() => handleRouteClick(user ? '/dashboard' : '/login')}
               className="mt-2 min-h-11 w-full inline-flex items-center justify-center px-5 py-3 text-sm font-semibold text-[#FAF7F0] bg-[#0F2E22] hover:bg-[#174030] rounded-lg transition-colors cursor-pointer"
             >
-              Get Started
+              {user ? 'Owner Dashboard' : 'Owner Portal / Sign In'}
             </button>
           </nav>
         </div>

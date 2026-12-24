@@ -1,3 +1,5 @@
+import type { Timestamp } from 'firebase/firestore';
+
 export type ProductCategory =
   | 'All'
   | 'Kaftans & Agbada'
@@ -34,14 +36,14 @@ export interface Product {
 export interface CartItem {
   productId: string;
   name: string;
-  category: Exclude<ProductCategory, 'All'>;
+  category: Exclude<ProductCategory, 'All'> | string;
   price: number;
   size: string;
   quantity: number;
   imageUrl?: string;
-  artworkVariant: ArtworkVariant;
-  accentTone: string;
-  secondaryTone: string;
+  artworkVariant?: ArtworkVariant;
+  accentTone?: string;
+  secondaryTone?: string;
 }
 
 export interface ServiceOffering {
@@ -63,4 +65,166 @@ export interface PricingTier {
   recommended?: boolean;
   ctaLabel: string;
   formOptionValue: string;
+}
+
+export type PlatformRole = 'super_admin' | 'business_owner' | 'customer';
+export type BusinessStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
+export type MembershipRole = 'owner' | 'manager' | 'staff';
+export type OrderStatus = 'pending' | 'confirmed' | 'completed' | 'cancelled';
+export type OpeningStatus = 'open' | 'closed' | 'by_appointment';
+
+export interface UserProfile {
+  uid: string;
+  displayName: string;
+  email: string;
+  role?: PlatformRole;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface BusinessProfile {
+  businessId: string;
+  tenantId: string;
+  slug: string;
+  ownerId: string;
+  name: string;
+  logoUrl?: string;
+  logoStoragePath?: string;
+  bannerUrl?: string;
+  bannerStoragePath?: string;
+  description?: string;
+  category: string;
+  location: string;
+  storefrontPhone: string;
+  whatsappNumber: string;
+  storefrontAddress?: string;
+  instagramUrl?: string;
+  facebookUrl?: string;
+  tiktokUrl?: string;
+  websiteUrl?: string;
+  openingStatus?: OpeningStatus;
+  openingHours?: string;
+  status: BusinessStatus;
+  statusReason?: string;
+  reviewedBy?: string;
+  reviewedAt?: Timestamp;
+  isPublished: boolean;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface ShopProfile {
+  shopId: string;
+  slug: string;
+  businessId: string;
+  tenantId: string;
+  ownerId: string;
+  name: string;
+  logoUrl?: string;
+  logoStoragePath?: string;
+  bannerUrl?: string;
+  bannerStoragePath?: string;
+  description?: string;
+  category: string;
+  location: string;
+  storefrontPhone: string;
+  whatsappNumber: string;
+  storefrontAddress?: string;
+  instagramUrl?: string;
+  facebookUrl?: string;
+  tiktokUrl?: string;
+  websiteUrl?: string;
+  openingStatus?: OpeningStatus;
+  openingHours?: string;
+  businessStatus: BusinessStatus;
+  isPublished: boolean;
+  isPubliclyVisible: boolean;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface BusinessMembership {
+  membershipId: string;
+  businessId: string;
+  tenantId: string;
+  uid: string;
+  role: MembershipRole;
+  status: 'active' | 'revoked';
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface BusinessProduct {
+  productId: string;
+  businessId: string;
+  tenantId: string;
+  ownerId: string;
+  name: string;
+  description?: string;
+  price: number;
+  category: string;
+  imageUrl?: string;
+  imageStoragePath?: string;
+  sizes?: string[];
+  isAvailable: boolean;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface OrderItem {
+  productId: string;
+  name: string;
+  size?: string;
+  price: number;
+  quantity: number;
+}
+
+export interface StoreOrder {
+  orderId: string;
+  orderNumber: string;
+  businessId: string;
+  tenantId: string;
+  customerName: string;
+  customerPhone: string;
+  deliveryLocation?: string;
+  notes?: string;
+  items: OrderItem[];
+  subtotal: number;
+  status: OrderStatus;
+  paymentStatus?: 'unpaid_whatsapp';
+  idempotencyKey?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface TenantCustomer {
+  customerId: string;
+  businessId: string;
+  tenantId: string;
+  name: string;
+  phone: string;
+  deliveryLocation?: string;
+  orderCount: number;
+  totalSpent: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface PlatformCategory {
+  categoryId: string;
+  name: string;
+  scope: 'business' | 'product';
+  isActive: boolean;
+  sortOrder: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface PlatformSettings {
+  settingKey: string;
+  onboardingMode: 'pending_review';
+  allowRegistration: boolean;
+  supportWhatsApp?: string;
+  updatedBy: string;
+  updatedAt?: Timestamp;
 }

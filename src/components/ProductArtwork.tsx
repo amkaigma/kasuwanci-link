@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ArtworkVariant } from '../types/store';
 
 interface ProductArtworkProps {
@@ -19,6 +19,9 @@ export function ProductArtwork({
   className = '',
 }: ProductArtworkProps) {
   const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => {
+    setImgFailed(false);
+  }, [imageUrl]);
 
   if (imageUrl && !imgFailed && variant === 'photo') {
     return (

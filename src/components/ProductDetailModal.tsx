@@ -29,11 +29,16 @@ export function ProductDetailModal({
 
   useEffect(() => {
     if (!product) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [product, onClose]);
 
   if (!product) return null;
@@ -148,7 +153,7 @@ export function ProductDetailModal({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setQuantity((q) => q + 1)}
+                  onClick={() => setQuantity((q) => Math.min(99, q + 1))}
                   aria-label="Increase quantity"
                   className="w-10 h-10 inline-flex items-center justify-center text-[#0F2E22] hover:bg-[#0F2E22]/5 rounded-md cursor-pointer"
                 >

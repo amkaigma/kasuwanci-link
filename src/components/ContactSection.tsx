@@ -8,8 +8,13 @@ import {
   isValidWhatsAppNumber,
 } from '../utils/formatters';
 
+export interface PreselectedServiceState {
+  value: string;
+  seq: number;
+}
+
 interface ContactSectionProps {
-  preselectedService: string;
+  preselectedService: PreselectedServiceState | null;
   sellerWhatsApp: string;
   onChangeSellerWhatsApp: (value: string) => void;
 }
@@ -38,9 +43,10 @@ export function ContactSection({
   const [confirmed, setConfirmed] = useState<SubmissionSuccess | null>(null);
 
   useEffect(() => {
-    if (preselectedService) {
-      setService(preselectedService);
+    if (preselectedService?.value) {
+      setService(preselectedService.value);
       setConfirmed(null);
+      setErrorMessage('');
     }
   }, [preselectedService]);
 
@@ -89,7 +95,11 @@ export function ContactSection({
         }),
       });
 
-      const data = await response.json();
+      const contentType = response.headers.get('content-type') || '';
+      const data = contentType.includes('application/json')
+        ? await response.json()
+        : { error: 'Unexpected response from server.' };
+
       if (!response.ok) {
         setErrorMessage(data.error || 'Could not record your request. Please check your entries.');
         return;

@@ -2,9 +2,10 @@ import { BrandMark } from './BrandMark';
 
 interface FooterProps {
   onNavigate: (sectionId: string) => void;
+  onNavigateRoute: (path: string) => void;
 }
 
-export function Footer({ onNavigate }: FooterProps) {
+export function Footer({ onNavigate, onNavigateRoute }: FooterProps) {
   const year = new Date().getFullYear();
 
   return (
@@ -39,6 +40,20 @@ export function Footer({ onNavigate }: FooterProps) {
                 {item.label}
               </a>
             ))}
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('/shops')}
+              className="text-[#D8E2DC] hover:text-[#E5C88B] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Live Shops
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('/dashboard')}
+              className="text-[#E5C88B] hover:text-white transition-colors whitespace-nowrap cursor-pointer font-medium"
+            >
+              Owner Portal
+            </button>
           </nav>
         </div>
 

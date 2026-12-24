@@ -11,6 +11,9 @@ export function sanitizeWhatsAppNumber(input: string): string {
   if (digits.startsWith('0') && digits.length === 11) {
     return `234${digits.slice(1)}`;
   }
+  if (digits.startsWith('2340') && digits.length === 14) {
+    return `234${digits.slice(4)}`;
+  }
   return digits;
 }
 
@@ -63,9 +66,36 @@ export function safeLoadLocalStorage<T>(key: string, fallback: T): T {
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return fallback;
-    return JSON.parse(raw) as T;
+    const parsed = JSON.parse(raw) as T;
+    if (parsed === null || typeof parsed !== typeof fallback) {
+      return fallback;
+    }
+    return parsed;
   } catch {
     return fallback;
+  }
+}
+
+export function loadValidatedCartItems(key: string): CartItem[] {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is CartItem =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof item.productId === 'string' &&
+        typeof item.name === 'string' &&
+        typeof item.size === 'string' &&
+        typeof item.price === 'number' &&
+        Number.isFinite(item.price) &&
+        typeof item.quantity === 'number' &&
+        item.quantity > 0
+    );
+  } catch {
+    return [];
   }
 }
 

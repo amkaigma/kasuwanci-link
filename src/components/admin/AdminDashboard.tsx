@@ -1,0 +1,938 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Ban,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  FolderTree,
+  Loader2,
+  LogOut,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Settings,
+  ShieldAlert,
+  ShieldCheck,
+  Store,
+  Trash2,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import {
+  deletePlatformCategory,
+  fetchAllBusinessesForAdmin,
+  fetchPlatformCategories,
+  fetchPlatformSettings,
+  savePlatformCategory,
+  savePlatformSettings,
+  updateBusinessApprovalStatus,
+} from '../../services/platformService';
+import type {
+  BusinessProfile,
+  BusinessStatus,
+  PlatformCategory,
+} from '../../types/store';
+import { BrandMark } from '../BrandMark';
+
+type AdminTab = 'businesses' | 'categories' | 'settings';
+
+interface AdminDashboardProps {
+  onNavigateHome: () => void;
+  onNavigateDashboard: () => void;
+  onNavigateLogin: () => void;
+  onOpenStorefront: (slug: string) => void;
+}
+
+export function BusinessStatusBadge({ status }: { status: BusinessStatus }) {
+  switch (status) {
+    case 'pending':
+      return (
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#9A5B13]">
+          <Clock className="w-3.5 h-3.5" />
+          Pending Review
+        </span>
+      );
+    case 'approved':
+      return (
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#166534]">
+          <CheckCircle2 className="w-3.5 h-3.5" />
+          Approved
+        </span>
+      );
+    case 'rejected':
+      return (
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#9E3B2B]">
+          <XCircle className="w-3.5 h-3.5" />
+          Rejected
+        </span>
+      );
+    case 'suspended':
+      return (
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7A271A]">
+          <Ban className="w-3.5 h-3.5" />
+          Suspended
+        </span>
+      );
+  }
+}
+
+export function AdminDashboard({
+  onNavigateHome,
+  onNavigateDashboard,
+  onNavigateLogin,
+  onOpenStorefront,
+}: AdminDashboardProps) {
+  const { authReady, user, isEmailVerified, isSuperAdmin, logout } = useAuth();
+  const [activeTab, setActiveTab] = useState<AdminTab>('businesses');
+
+  const [businesses, setBusinesses] = useState<BusinessProfile[]>([]);
+  const [categories, setCategories] = useState<PlatformCategory[]>([]);
+  const [allowRegistration, setAllowRegistration] = useState(true);
+  const [supportWhatsApp, setSupportWhatsApp] = useState('');
+
+  const [loading, setLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [actionNotice, setActionNotice] = useState('');
+
+  const [statusFilter, setStatusFilter] = useState<'all' | BusinessStatus>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [busyBusinessId, setBusyBusinessId] = useState<string | null>(null);
+
+  // Reason modal for Reject / Suspend
+  const [moderationTarget, setModerationTarget] = useState<{
+    business: BusinessProfile;
+    nextStatus: Extract<BusinessStatus, 'rejected' | 'suspended'>;
+  } | null>(null);
+  const [moderationReason, setModerationReason] = useState('');
+
+  // Category creation state
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatScope, setNewCatScope] = useState<'business' | 'product'>('business');
+  const [newCatOrder, setNewCatOrder] = useState('10');
+  const [savingCategory, setSavingCategory] = useState(false);
+
+  // Settings save state
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  const loadAdminData = useCallback(async () => {
+    if (!authReady || !user || !isEmailVerified || !isSuperAdmin) {
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setErrorMessage('');
+    try {
+      const [bizList, catList, settings] = await Promise.all([
+        fetchAllBusinessesForAdmin(),
+        fetchPlatformCategories(true),
+        fetchPlatformSettings(),
+      ]);
+      setBusinesses(bizList);
+      setCategories(catList);
+      if (settings) {
+        setAllowRegistration(settings.allowRegistration);
+        setSupportWhatsApp(settings.supportWhatsApp || '');
+      }
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Unable to load platform administration data.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [authReady, user, isEmailVerified, isSuperAdmin]);
+
+  useEffect(() => {
+    void loadAdminData();
+  }, [loadAdminData]);
+
+  const counts = useMemo(() => {
+    return {
+      all: businesses.length,
+      pending: businesses.filter((b) => b.status === 'pending').length,
+      approved: businesses.filter((b) => b.status === 'approved').length,
+      rejected: businesses.filter((b) => b.status === 'rejected').length,
+      suspended: businesses.filter((b) => b.status === 'suspended').length,
+    };
+  }, [businesses]);
+
+  const filteredBusinesses = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return businesses.filter((b) => {
+      const statusMatch = statusFilter === 'all' || b.status === statusFilter;
+      const queryMatch =
+        !q ||
+        b.name.toLowerCase().includes(q) ||
+        b.slug.toLowerCase().includes(q) ||
+        b.businessId.toLowerCase().includes(q) ||
+        b.tenantId.toLowerCase().includes(q) ||
+        b.location.toLowerCase().includes(q) ||
+        b.category.toLowerCase().includes(q);
+      return statusMatch && queryMatch;
+    });
+  }, [businesses, statusFilter, searchQuery]);
+
+  const handleStatusChange = async (
+    business: BusinessProfile,
+    nextStatus: BusinessStatus,
+    reason = ''
+  ) => {
+    if (!user?.email) return;
+    setErrorMessage('');
+    setActionNotice('');
+    setBusyBusinessId(business.businessId);
+    try {
+      await updateBusinessApprovalStatus({
+        business,
+        nextStatus,
+        statusReason: reason,
+        reviewerEmail: user.email,
+      });
+      setBusinesses((prev) =>
+        prev.map((item) =>
+          item.businessId === business.businessId
+            ? {
+                ...item,
+                status: nextStatus,
+                statusReason: reason,
+                reviewedBy: user.email || undefined,
+                isPublished:
+                  nextStatus === 'rejected' || nextStatus === 'suspended'
+                    ? false
+                    : nextStatus === 'approved'
+                      ? true
+                      : item.isPublished,
+              }
+            : item
+        )
+      );
+      setActionNotice(
+        `${business.name} updated to "${nextStatus.toUpperCase()}" (${business.businessId}).`
+      );
+      setModerationTarget(null);
+      setModerationReason('');
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Failed to update business status.'
+      );
+    } finally {
+      setBusyBusinessId(null);
+    }
+  };
+
+  const handleAddCategory = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setErrorMessage('');
+    setActionNotice('');
+    if (newCatName.trim().length < 3) {
+      setErrorMessage('Category name must be at least 3 characters.');
+      return;
+    }
+    setSavingCategory(true);
+    try {
+      await savePlatformCategory({
+        name: newCatName,
+        scope: newCatScope,
+        isActive: true,
+        sortOrder: Number(newCatOrder) || 10,
+      });
+      setNewCatName('');
+      const updated = await fetchPlatformCategories(true);
+      setCategories(updated);
+      setActionNotice('Category saved.');
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Failed to save category.');
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleToggleCategory = async (cat: PlatformCategory) => {
+    setErrorMessage('');
+    try {
+      await savePlatformCategory({
+        name: cat.name,
+        scope: cat.scope,
+        isActive: !cat.isActive,
+        sortOrder: cat.sortOrder,
+        existingId: cat.categoryId,
+      });
+      setCategories((prev) =>
+        prev.map((c) => (c.categoryId === cat.categoryId ? { ...c, isActive: !c.isActive } : c))
+      );
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Failed to toggle category.');
+    }
+  };
+
+  const handleDeleteCategory = async (categoryId: string) => {
+    setErrorMessage('');
+    try {
+      await deletePlatformCategory(categoryId);
+      setCategories((prev) => prev.filter((c) => c.categoryId !== categoryId));
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Failed to delete category.');
+    }
+  };
+
+  const handleSaveSettings = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!user?.email) return;
+    setErrorMessage('');
+    setActionNotice('');
+    setSavingSettings(true);
+    try {
+      await savePlatformSettings({
+        allowRegistration,
+        supportWhatsApp,
+        updatedBy: user.email,
+      });
+      setActionNotice('Platform settings saved.');
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Failed to save settings.');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#FAF7F0] flex items-center justify-center p-6">
+        <div className="flex items-center gap-3 text-sm font-medium text-[#0F2E22]">
+          <Loader2 className="w-5 h-5 animate-spin text-[#8A631D]" />
+          Checking Super Admin session...
+        </div>
+      </div>
+    );
+  }
+
+  if (!user || !isEmailVerified || !isSuperAdmin) {
+    return (
+      <div className="min-h-screen bg-[#FAF7F0] text-[#13221B] flex flex-col">
+        <header className="border-b border-[#0F2E22]/10 bg-white">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <button type="button" onClick={onNavigateHome} className="cursor-pointer">
+              <BrandMark />
+            </button>
+            <button
+              type="button"
+              onClick={onNavigateHome}
+              className="min-h-10 inline-flex items-center gap-1.5 text-sm font-semibold text-[#0F2E22] cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back to Website
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-2xl bg-white border border-[#0F2E22]/12 p-8 text-center space-y-4">
+            <ShieldAlert className="w-10 h-10 text-[#9E3B2B] mx-auto" />
+            <h1 className="font-display text-2xl font-semibold text-[#0F2E22]">
+              Super Admin Access Required
+            </h1>
+            <p className="text-sm text-[#475950] leading-relaxed">
+              {user
+                ? `Signed in as ${user.email}. This account does not have Super Admin approval permissions.`
+                : 'Sign in with a verified Kasuwanci Link Super Admin account to review and approve registered businesses.'}
+            </p>
+            <div className="pt-2 flex flex-col sm:flex-row gap-3 justify-center">
+              {user ? (
+                <button
+                  type="button"
+                  onClick={onNavigateDashboard}
+                  className="min-h-11 px-5 py-2.5 text-sm font-semibold text-[#FAF7F0] bg-[#0F2E22] hover:bg-[#174030] rounded-lg cursor-pointer"
+                >
+                  Open Owner Dashboard
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onNavigateLogin}
+                  className="min-h-11 px-5 py-2.5 text-sm font-semibold text-[#FAF7F0] bg-[#0F2E22] hover:bg-[#174030] rounded-lg cursor-pointer"
+                >
+                  Sign In
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onNavigateHome}
+                className="min-h-11 px-5 py-2.5 text-sm font-semibold text-[#0F2E22] bg-[#FAF7F0] border border-[#0F2E22]/20 rounded-lg cursor-pointer"
+              >
+                Main Website
+              </button>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#FAF7F0] text-[#13221B] flex flex-col">
+      {/* 3-Zone Top Bar */}
+      <header className="sticky top-0 z-40 bg-[#0F2E22] text-[#FAF7F0] border-b border-[#FAF7F0]/12">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button type="button" onClick={onNavigateHome} className="cursor-pointer shrink-0">
+              <BrandMark light />
+            </button>
+            <span className="hidden sm:inline text-[#FAF7F0]/30">|</span>
+            <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold text-[#E5C88B] uppercase tracking-wider whitespace-nowrap">
+              <ShieldCheck className="w-4 h-4" />
+              Super Admin Console
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={onNavigateDashboard}
+              className="min-h-9 px-3.5 py-1.5 text-xs font-semibold text-[#FAF7F0] bg-[#FAF7F0]/10 hover:bg-[#FAF7F0]/20 rounded-lg cursor-pointer whitespace-nowrap"
+            >
+              Owner Portal
+            </button>
+            <button
+              type="button"
+              onClick={() => void logout()}
+              className="min-h-9 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#F5C2B8] hover:bg-[#FAF7F0]/10 rounded-lg cursor-pointer whitespace-nowrap"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold text-[#8A631D] uppercase tracking-wider">
+              Onboarding Mode: Pending Review · Signed in as {user.email}
+            </p>
+            <h1 className="mt-1 font-display text-3xl font-semibold text-[#0F2E22]">
+              Platform Governance &amp; Business Approvals
+            </h1>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadAdminData()}
+              disabled={loading}
+              className="min-h-10 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#0F2E22] bg-white border border-[#0F2E22]/18 hover:border-[#0F2E22] rounded-lg cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-[#EDE6D6] w-fit">
+          <button
+            type="button"
+            onClick={() => setActiveTab('businesses')}
+            className={`min-h-10 px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center gap-2 cursor-pointer ${
+              activeTab === 'businesses'
+                ? 'bg-[#0F2E22] text-[#FAF7F0]'
+                : 'text-[#354B41] hover:text-[#0F2E22]'
+            }`}
+          >
+            <Store className="w-4 h-4" />
+            Businesses ({counts.all})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('categories')}
+            className={`min-h-10 px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center gap-2 cursor-pointer ${
+              activeTab === 'categories'
+                ? 'bg-[#0F2E22] text-[#FAF7F0]'
+                : 'text-[#354B41] hover:text-[#0F2E22]'
+            }`}
+          >
+            <FolderTree className="w-4 h-4" />
+            Categories ({categories.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('settings')}
+            className={`min-h-10 px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center gap-2 cursor-pointer ${
+              activeTab === 'settings'
+                ? 'bg-[#0F2E22] text-[#FAF7F0]'
+                : 'text-[#354B41] hover:text-[#0F2E22]'
+            }`}
+          >
+            <Settings className="w-4 h-4" />
+            Platform Settings
+          </button>
+        </div>
+
+        {errorMessage && (
+          <div role="alert" className="p-4 rounded-xl bg-[#FDF2F0] border border-[#9E3B2B]/30 text-sm text-[#7A271A]">
+            {errorMessage}
+          </div>
+        )}
+
+        {actionNotice && (
+          <div role="status" className="p-4 rounded-xl bg-[#EDF5F0] border border-[#0F2E22]/25 text-sm font-medium text-[#0F2E22]">
+            {actionNotice}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="py-16 flex items-center justify-center gap-3 text-sm font-medium text-[#0F2E22]">
+            <Loader2 className="w-5 h-5 animate-spin text-[#8A631D]" />
+            Loading platform records...
+          </div>
+        ) : activeTab === 'businesses' ? (
+          <div className="space-y-6">
+            {/* KPI Summary */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="p-5 rounded-xl bg-white border border-[#0F2E22]/12">
+                <p className="text-xs font-medium text-[#5E6E66]">Pending Review</p>
+                <p className="mt-2 font-mono-num text-3xl font-semibold text-[#9A5B13]">
+                  {counts.pending}
+                </p>
+                <p className="mt-1 text-xs text-[#6B7A72]">Hidden from marketplace</p>
+              </div>
+              <div className="p-5 rounded-xl bg-white border border-[#0F2E22]/12">
+                <p className="text-xs font-medium text-[#5E6E66]">Approved Businesses</p>
+                <p className="mt-2 font-mono-num text-3xl font-semibold text-[#166534]">
+                  {counts.approved}
+                </p>
+                <p className="mt-1 text-xs text-[#6B7A72]">Eligible for live orders</p>
+              </div>
+              <div className="p-5 rounded-xl bg-white border border-[#0F2E22]/12">
+                <p className="text-xs font-medium text-[#5E6E66]">Rejected</p>
+                <p className="mt-2 font-mono-num text-3xl font-semibold text-[#9E3B2B]">
+                  {counts.rejected}
+                </p>
+                <p className="mt-1 text-xs text-[#6B7A72]">Blocked from publishing</p>
+              </div>
+              <div className="p-5 rounded-xl bg-white border border-[#0F2E22]/12">
+                <p className="text-xs font-medium text-[#5E6E66]">Suspended</p>
+                <p className="mt-2 font-mono-num text-3xl font-semibold text-[#7A271A]">
+                  {counts.suspended}
+                </p>
+                <p className="mt-1 text-xs text-[#6B7A72]">Orders &amp; visibility paused</p>
+              </div>
+            </div>
+
+            {/* Filter & Search */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-[#EDE6D6]">
+                {(['all', 'pending', 'approved', 'rejected', 'suspended'] as const).map((status) => (
+                  <button
+                    key={status}
+                    type="button"
+                    onClick={() => setStatusFilter(status)}
+                    className={`min-h-9 px-3.5 py-1.5 text-xs font-semibold rounded-lg capitalize cursor-pointer ${
+                      statusFilter === status
+                        ? 'bg-[#0F2E22] text-[#FAF7F0]'
+                        : 'text-[#354B41] hover:text-[#0F2E22]'
+                    }`}
+                  >
+                    {status} ({counts[status]})
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative w-full lg:w-80">
+                <Search className="w-4 h-4 text-[#5E6E66] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search business, slug, tenant ID..."
+                  aria-label="Search registered businesses"
+                  className="w-full min-h-10 pl-9 pr-3 py-2 text-sm rounded-lg bg-white border border-[#0F2E22]/18 focus:outline-none focus:border-[#0F2E22]"
+                />
+              </div>
+            </div>
+
+            {/* Businesses List */}
+            {filteredBusinesses.length === 0 ? (
+              <div className="p-12 rounded-2xl bg-white border border-[#0F2E22]/12 text-center space-y-2">
+                <Store className="w-9 h-9 text-[#8A631D] mx-auto opacity-80" />
+                <h2 className="font-display text-xl font-semibold text-[#0F2E22]">
+                  No Businesses Found
+                </h2>
+                <p className="text-sm text-[#475950]">
+                  No registered storefronts match this filter yet.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {filteredBusinesses.map((biz) => {
+                  const isBusy = busyBusinessId === biz.businessId;
+                  return (
+                    <article
+                      key={biz.businessId}
+                      className="rounded-xl bg-white border border-[#0F2E22]/12 p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5"
+                    >
+                      <div className="space-y-2 min-w-0">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <h2 className="font-display text-xl font-semibold text-[#0F2E22]">
+                            {biz.name}
+                          </h2>
+                          <BusinessStatusBadge status={biz.status} />
+                          <span className="text-xs font-medium text-[#5E6E66]">
+                            {biz.isPublished ? 'Published toggle ON' : 'Draft toggle OFF'}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#475950]">
+                          <span className="font-mono-num text-[#0F2E22]">/shop/{biz.slug}</span>
+                          <span className="font-mono-num">Business ID: {biz.businessId}</span>
+                          <span className="font-mono-num">Tenant ID: {biz.tenantId}</span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#5E6E66]">
+                          <span>{biz.category}</span>
+                          <span>{biz.location}</span>
+                          <span className="font-mono-num">WA: {biz.whatsappNumber}</span>
+                        </div>
+
+                        {biz.statusReason && (
+                          <p className="text-xs text-[#7A271A] bg-[#FDF2F0] px-3 py-1.5 rounded-lg inline-block">
+                            Review Note: {biz.statusReason}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onOpenStorefront(biz.slug)}
+                          className="min-h-10 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F2E22] bg-[#FAF7F0] border border-[#0F2E22]/18 hover:border-[#0F2E22] rounded-lg cursor-pointer"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5 text-[#8A631D]" />
+                          Preview Shop
+                        </button>
+
+                        {biz.status !== 'approved' && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleStatusChange(biz, 'approved', '')}
+                            className="min-h-10 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#166534] hover:bg-[#14532D] rounded-lg cursor-pointer disabled:opacity-60"
+                          >
+                            {isBusy ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : biz.status === 'suspended' ? (
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            )}
+                            {biz.status === 'suspended' ? 'Reactivate' : 'Approve & Go Live'}
+                          </button>
+                        )}
+
+                        {biz.status !== 'rejected' && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setModerationReason(biz.statusReason || '');
+                              setModerationTarget({ business: biz, nextStatus: 'rejected' });
+                            }}
+                            className="min-h-10 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#7A271A] bg-[#FDF2F0] hover:bg-[#F9E3DF] border border-[#9E3B2B]/25 rounded-lg cursor-pointer disabled:opacity-60"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            Reject
+                          </button>
+                        )}
+
+                        {biz.status !== 'suspended' && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setModerationReason(biz.statusReason || '');
+                              setModerationTarget({ business: biz, nextStatus: 'suspended' });
+                            }}
+                            className="min-h-10 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#9A5B13] bg-[#FEF8EC] hover:bg-[#FDEFD2] border border-[#9A5B13]/25 rounded-lg cursor-pointer disabled:opacity-60"
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            Suspend
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : activeTab === 'categories' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <form
+              onSubmit={handleAddCategory}
+              className="lg:col-span-4 rounded-xl bg-white border border-[#0F2E22]/12 p-6 space-y-4 h-fit"
+            >
+              <h2 className="font-display text-xl font-semibold text-[#0F2E22]">
+                Add Platform Category
+              </h2>
+              <div>
+                <label htmlFor="cat-name" className="block text-xs font-semibold text-[#0F2E22] mb-1">
+                  Category Name *
+                </label>
+                <input
+                  id="cat-name"
+                  type="text"
+                  required
+                  value={newCatName}
+                  onChange={(e) => setNewCatName(e.target.value)}
+                  placeholder="e.g. Fashion & Tailoring"
+                  className="w-full min-h-10 px-3 py-2 text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="cat-scope" className="block text-xs font-semibold text-[#0F2E22] mb-1">
+                    Scope
+                  </label>
+                  <select
+                    id="cat-scope"
+                    value={newCatScope}
+                    onChange={(e) => setNewCatScope(e.target.value as 'business' | 'product')}
+                    className="w-full min-h-10 px-3 py-2 text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20"
+                  >
+                    <option value="business">Business</option>
+                    <option value="product">Product</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="cat-order" className="block text-xs font-semibold text-[#0F2E22] mb-1">
+                    Sort Order
+                  </label>
+                  <input
+                    id="cat-order"
+                    type="number"
+                    min={0}
+                    max={1000}
+                    value={newCatOrder}
+                    onChange={(e) => setNewCatOrder(e.target.value)}
+                    className="w-full min-h-10 px-3 py-2 font-mono-num text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={savingCategory}
+                className="min-h-11 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#FAF7F0] bg-[#0F2E22] hover:bg-[#174030] rounded-lg cursor-pointer disabled:opacity-60"
+              >
+                <Plus className="w-4 h-4 text-[#E5C88B]" />
+                {savingCategory ? 'Saving...' : 'Add Category'}
+              </button>
+            </form>
+
+            <div className="lg:col-span-8 rounded-xl bg-white border border-[#0F2E22]/12 p-6 space-y-4">
+              <h2 className="font-display text-xl font-semibold text-[#0F2E22]">
+                Configured Categories ({categories.length})
+              </h2>
+              {categories.length === 0 ? (
+                <p className="text-sm text-[#475950]">
+                  No custom categories stored in Firestore yet. Default built-in categories remain
+                  available to storefronts.
+                </p>
+              ) : (
+                <ul className="divide-y divide-[#0F2E22]/10">
+                  {categories.map((cat) => (
+                    <li
+                      key={cat.categoryId}
+                      className="py-3 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div>
+                        <p className="text-sm font-semibold text-[#0F2E22]">{cat.name}</p>
+                        <p className="text-xs text-[#6B7A72] font-mono-num">
+                          {cat.categoryId} · {cat.scope} · order {cat.sortOrder}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleCategory(cat)}
+                          className={`min-h-9 px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer ${
+                            cat.isActive
+                              ? 'text-[#166534] bg-[#EDF5F0] border-[#166534]/20'
+                              : 'text-[#5E6E66] bg-[#FAF7F0] border-[#0F2E22]/15'
+                          }`}
+                        >
+                          {cat.isActive ? 'Active' : 'Disabled'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteCategory(cat.categoryId)}
+                          aria-label={`Delete ${cat.name}`}
+                          className="w-9 h-9 inline-flex items-center justify-center text-[#7A271A] hover:bg-[#FDF2F0] rounded-lg cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        ) : (
+          <form
+            onSubmit={handleSaveSettings}
+            className="max-w-2xl rounded-xl bg-white border border-[#0F2E22]/12 p-6 sm:p-8 space-y-5"
+          >
+            <div>
+              <h2 className="font-display text-2xl font-semibold text-[#0F2E22]">
+                Global Platform Settings
+              </h2>
+              <p className="mt-1 text-sm text-[#475950]">
+                Control platform-wide onboarding rules and support contact channels.
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl bg-[#FAF7F0] border border-[#0F2E22]/12">
+              <p className="text-xs font-semibold text-[#8A631D] uppercase tracking-wider">
+                New Business Onboarding Mode
+              </p>
+              <p className="mt-1 text-sm font-semibold text-[#0F2E22]">
+                Pending Review (Enforced by Security Rules)
+              </p>
+              <p className="mt-1 text-xs text-[#475950]">
+                Every newly registered business starts in Pending status with full private dashboard
+                access and private shop preview, and stays hidden from the public marketplace until
+                Super Admin approval.
+              </p>
+            </div>
+
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allowRegistration}
+                onChange={(e) => setAllowRegistration(e.target.checked)}
+                className="mt-1 w-4 h-4 accent-[#0F2E22]"
+              />
+              <span>
+                <span className="block text-sm font-semibold text-[#0F2E22]">
+                  Allow New Business Registrations
+                </span>
+                <span className="block text-xs text-[#5E6E66]">
+                  Enable new merchants to register accounts and submit storefront profiles.
+                </span>
+              </span>
+            </label>
+
+            <div>
+              <label htmlFor="support-wa" className="block text-xs font-semibold text-[#0F2E22] mb-1.5">
+                Platform Support WhatsApp Number
+              </label>
+              <input
+                id="support-wa"
+                type="text"
+                value={supportWhatsApp}
+                onChange={(e) => setSupportWhatsApp(e.target.value)}
+                placeholder="e.g. 2348000000000"
+                className="w-full min-h-11 px-3.5 py-2.5 font-mono-num text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="min-h-11 inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-[#FAF7F0] bg-[#0F2E22] hover:bg-[#174030] rounded-lg cursor-pointer disabled:opacity-60"
+            >
+              {savingSettings && <Loader2 className="w-4 h-4 animate-spin" />}
+              Save Platform Settings
+            </button>
+          </form>
+        )}
+      </main>
+
+      {/* Reject / Suspend Reason Modal */}
+      {moderationTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0A2118]/60 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setModerationTarget(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white border border-[#0F2E22]/15 p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2 text-[#7A271A]">
+                <AlertTriangle className="w-5 h-5" />
+                <h3 className="font-display text-xl font-semibold text-[#0F2E22]">
+                  {moderationTarget.nextStatus === 'rejected'
+                    ? 'Reject Business Application'
+                    : 'Suspend Storefront'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModerationTarget(null)}
+                aria-label="Close modal"
+                className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-[#0F2E22] hover:bg-[#FAF7F0] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-sm text-[#475950]">
+              {moderationTarget.nextStatus === 'rejected'
+                ? `Rejecting ${moderationTarget.business.name} prevents it from publishing or receiving orders.`
+                : `Suspending ${moderationTarget.business.name} removes it from the public marketplace and blocks all new orders.`}
+            </p>
+
+            <div>
+              <label htmlFor="mod-reason" className="block text-xs font-semibold text-[#0F2E22] mb-1.5">
+                Reason / Guidance for Business Owner (Optional)
+              </label>
+              <textarea
+                id="mod-reason"
+                rows={3}
+                maxLength={300}
+                value={moderationReason}
+                onChange={(e) => setModerationReason(e.target.value)}
+                placeholder="e.g. Please upload a valid business phone number and clear product photos."
+                className="w-full px-3 py-2 text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setModerationTarget(null)}
+                className="min-h-10 px-4 py-2 text-sm font-medium text-[#354B41] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyBusinessId === moderationTarget.business.businessId}
+                onClick={() =>
+                  void handleStatusChange(
+                    moderationTarget.business,
+                    moderationTarget.nextStatus,
+                    moderationReason
+                  )
+                }
+                className="min-h-10 px-5 py-2 text-sm font-semibold text-white bg-[#9E3B2B] hover:bg-[#7A271A] rounded-lg cursor-pointer disabled:opacity-60"
+              >
+                {moderationTarget.nextStatus === 'rejected'
+                  ? 'Confirm Rejection'
+                  : 'Confirm Suspension'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

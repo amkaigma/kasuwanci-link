@@ -1,0 +1,123 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Global default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidImageFileName(name) {
+      return name is string &&
+        name.size() >= 5 &&
+        name.size() <= 160 &&
+        name.matches('^[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|webp)$');
+    }
+
+    function isAllowedImageUpload() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 2 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    function businessPath(businessId) {
+      return /databases/ai-studio-kasuwancilink-448eac34-ab9e-40f5-bb3b-f7f60fc65a0e/documents/businesses/$(businessId);
+    }
+
+    function membershipPath(businessId, uid) {
+      return /databases/ai-studio-kasuwancilink-448eac34-ab9e-40f5-bb3b-f7f60fc65a0e/documents/business_memberships/$(businessId + '_' + uid);
+    }
+
+    function adminPath(uid) {
+      return /databases/ai-studio-kasuwancilink-448eac34-ab9e-40f5-bb3b-f7f60fc65a0e/documents/admins/$(uid);
+    }
+
+    function isSuperAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'abdalkaigama@gmail.com' ||
+        firestore.exists(adminPath(request.auth.uid))
+      );
+    }
+
+    function isBusinessOwner(businessId) {
+      return isVerifiedUser() &&
+        firestore.exists(businessPath(businessId)) &&
+        firestore.get(businessPath(businessId)).data.ownerId == request.auth.uid;
+    }
+
+    function isActiveBusinessMember(businessId) {
+      return isVerifiedUser() &&
+        firestore.exists(membershipPath(businessId, request.auth.uid)) &&
+        firestore.get(membershipPath(businessId, request.auth.uid)).data.status == 'active';
+    }
+
+    function canManageBusiness(businessId) {
+      return isBusinessOwner(businessId) || isActiveBusinessMember(businessId);
+    }
+
+    function isApprovedAndPublished(businessId) {
+      return firestore.exists(businessPath(businessId)) &&
+        firestore.get(businessPath(businessId)).data.status == 'approved' &&
+        firestore.get(businessPath(businessId)).data.isPublished == true;
+    }
+
+    // Tenant-scoped business logos
+    match /businesses/{businessId}/logo/{fileName} {
+      allow read: if isValidId(businessId) && isValidImageFileName(fileName) && (
+        isApprovedAndPublished(businessId) || canManageBusiness(businessId) || isSuperAdmin()
+      );
+      allow create, update: if isValidId(businessId) &&
+        isValidImageFileName(fileName) &&
+        canManageBusiness(businessId) &&
+        isAllowedImageUpload();
+      allow delete: if isValidId(businessId) &&
+        isValidImageFileName(fileName) &&
+        (canManageBusiness(businessId) || isSuperAdmin());
+    }
+
+    // Tenant-scoped storefront cover/banner images
+    match /businesses/{businessId}/banner/{fileName} {
+      allow read: if isValidId(businessId) && isValidImageFileName(fileName) && (
+        isApprovedAndPublished(businessId) || canManageBusiness(businessId) || isSuperAdmin()
+      );
+      allow create, update: if isValidId(businessId) &&
+        isValidImageFileName(fileName) &&
+        canManageBusiness(businessId) &&
+        isAllowedImageUpload();
+      allow delete: if isValidId(businessId) &&
+        isValidImageFileName(fileName) &&
+        (canManageBusiness(businessId) || isSuperAdmin());
+    }
+
+    // Tenant-scoped product images
+    match /businesses/{businessId}/products/{productId}/{fileName} {
+      allow read: if isValidId(businessId) &&
+        isValidId(productId) &&
+        isValidImageFileName(fileName) && (
+          isApprovedAndPublished(businessId) || canManageBusiness(businessId) || isSuperAdmin()
+        );
+      allow create, update: if isValidId(businessId) &&
+        isValidId(productId) &&
+        isValidImageFileName(fileName) &&
+        canManageBusiness(businessId) &&
+        isAllowedImageUpload();
+      allow delete: if isValidId(businessId) &&
+        isValidId(productId) &&
+        isValidImageFileName(fileName) &&
+        (canManageBusiness(businessId) || isSuperAdmin());
+    }
+  }
+}

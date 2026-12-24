@@ -1,0 +1,764 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Account profile and platform role for a registered Kasuwanci Link user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Full name of the user.",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User email address (private PII).",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["super_admin", "business_owner", "customer"],
+          "description": "Platform role assigned to the account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "AdminEntry": {
+      "title": "AdminEntry",
+      "description": "Trusted registry entry granting Super Admin access.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the Super Admin.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the Super Admin.",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "grantedBy": {
+          "type": "string",
+          "description": "UID or email of granting authority.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin entry was created."
+        }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "Business": {
+      "title": "Business",
+      "description": "Multi-tenant business entity with unique businessId, tenantId, and approval status.",
+      "type": "object",
+      "properties": {
+        "businessId": {
+          "type": "string",
+          "description": "Unique immutable identifier for the business.",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tenantId": {
+          "type": "string",
+          "description": "Unique immutable tenant isolation identifier.",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slug": {
+          "type": "string",
+          "description": "Unique public shop URL slug (e.g. abdul-fashion).",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the business owner who manages this tenant.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Business display name.",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "logoUrl": {
+          "type": "string",
+          "description": "URL of the business logo image.",
+          "maxLength": 500
+        },
+        "logoStoragePath": {
+          "type": "string",
+          "description": "Tenant-scoped Firebase Storage object path for the business logo.",
+          "maxLength": 300
+        },
+        "bannerUrl": {
+          "type": "string",
+          "description": "HTTPS URL of the storefront cover/banner image.",
+          "maxLength": 500
+        },
+        "bannerStoragePath": {
+          "type": "string",
+          "description": "Tenant-scoped Firebase Storage object path for the storefront cover image.",
+          "maxLength": 300
+        },
+        "description": {
+          "type": "string",
+          "description": "Short description of what the business offers.",
+          "maxLength": 600
+        },
+        "category": {
+          "type": "string",
+          "description": "Business industry category.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "location": {
+          "type": "string",
+          "description": "City and State in Nigeria.",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "storefrontPhone": {
+          "type": "string",
+          "description": "Public business phone number.",
+          "minLength": 7,
+          "maxLength": 20
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "description": "WhatsApp order destination number in digits.",
+          "minLength": 10,
+          "maxLength": 15,
+          "pattern": "^[0-9]{10,15}$"
+        },
+        "storefrontAddress": {
+          "type": "string",
+          "description": "Physical shop address or landmark.",
+          "maxLength": 200
+        },
+        "instagramUrl": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "facebookUrl": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "tiktokUrl": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "websiteUrl": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "openingStatus": {
+          "type": "string",
+          "enum": ["open", "closed", "by_appointment"],
+          "description": "Current operating status shown on the storefront."
+        },
+        "openingHours": {
+          "type": "string",
+          "description": "Optional opening days and hours text.",
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected", "suspended"],
+          "description": "Platform approval status controlled exclusively by Super Admin."
+        },
+        "statusReason": {
+          "type": "string",
+          "description": "Optional review note or suspension reason from Super Admin.",
+          "maxLength": 300
+        },
+        "reviewedBy": {
+          "type": "string",
+          "description": "UID or email of Super Admin who last reviewed this business.",
+          "maxLength": 160
+        },
+        "reviewedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp of last admin review action."
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Owner storefront visibility toggle (effective publicly only when status == approved)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "businessId",
+        "tenantId",
+        "slug",
+        "ownerId",
+        "name",
+        "category",
+        "location",
+        "storefrontPhone",
+        "whatsappNumber",
+        "status",
+        "isPublished",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BusinessMembership": {
+      "title": "BusinessMembership",
+      "description": "Links users to a business tenant with role-based permissions.",
+      "type": "object",
+      "properties": {
+        "membershipId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 192
+        },
+        "businessId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "manager", "staff"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["membershipId", "businessId", "tenantId", "uid", "role", "status", "createdAt", "updatedAt"]
+    },
+    "Shop": {
+      "title": "Shop",
+      "description": "Public storefront directory and slug routing record linked to a business tenant.",
+      "type": "object",
+      "properties": {
+        "shopId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "businessId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "logoUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "logoStoragePath": {
+          "type": "string",
+          "description": "Tenant-scoped Firebase Storage object path for the business logo.",
+          "maxLength": 300
+        },
+        "bannerUrl": {
+          "type": "string",
+          "description": "HTTPS URL of the storefront cover/banner image.",
+          "maxLength": 500
+        },
+        "bannerStoragePath": {
+          "type": "string",
+          "description": "Tenant-scoped Firebase Storage object path for the storefront cover image.",
+          "maxLength": 300
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "location": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "storefrontPhone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 20
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 15,
+          "pattern": "^[0-9]{10,15}$"
+        },
+        "storefrontAddress": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "instagramUrl": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "facebookUrl": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "tiktokUrl": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "websiteUrl": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "openingStatus": {
+          "type": "string",
+          "enum": ["open", "closed", "by_appointment"]
+        },
+        "openingHours": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "businessStatus": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected", "suspended"]
+        },
+        "isPublished": {
+          "type": "boolean"
+        },
+        "isPubliclyVisible": {
+          "type": "boolean",
+          "description": "True if and only if businessStatus == approved AND isPublished == true."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "shopId",
+        "slug",
+        "businessId",
+        "tenantId",
+        "ownerId",
+        "name",
+        "category",
+        "location",
+        "storefrontPhone",
+        "whatsappNumber",
+        "businessStatus",
+        "isPublished",
+        "isPubliclyVisible",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Product item belonging to a specific business tenant.",
+      "type": "object",
+      "properties": {
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "businessId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "price": {
+          "type": "number"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "imageStoragePath": {
+          "type": "string",
+          "description": "Tenant-scoped Firebase Storage object path for the product image.",
+          "maxLength": 300
+        },
+        "sizes": {
+          "type": "array"
+        },
+        "isAvailable": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "productId",
+        "businessId",
+        "tenantId",
+        "ownerId",
+        "name",
+        "price",
+        "category",
+        "isAvailable",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order placed for an approved and published business storefront.",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "orderNumber": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "businessId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "customerPhone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 20
+        },
+        "deliveryLocation": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "items": {
+          "type": "array"
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "confirmed", "completed", "cancelled"]
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["unpaid_whatsapp"],
+          "description": "Payment method marker (live online payments remain disabled in Phase 1.5)."
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "description": "Client checkout submission key used to prevent duplicate order creation.",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderId",
+        "orderNumber",
+        "businessId",
+        "tenantId",
+        "customerName",
+        "customerPhone",
+        "items",
+        "subtotal",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TenantCustomer": {
+      "title": "TenantCustomer",
+      "description": "Per-tenant buyer record strictly isolated to the business owner and Super Admin.",
+      "type": "object",
+      "properties": {
+        "customerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "businessId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 20
+        },
+        "deliveryLocation": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "orderCount": {
+          "type": "integer"
+        },
+        "totalSpent": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["customerId", "businessId", "tenantId", "name", "phone", "orderCount", "totalSpent", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Platform-managed business or product category.",
+      "type": "object",
+      "properties": {
+        "categoryId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["business", "product"]
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "sortOrder": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["categoryId", "name", "scope", "isActive", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global platform configuration controlled by Super Admin.",
+      "type": "object",
+      "properties": {
+        "settingKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "onboardingMode": {
+          "type": "string",
+          "enum": ["pending_review"]
+        },
+        "allowRegistration": {
+          "type": "boolean"
+        },
+        "supportWhatsApp": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["settingKey", "onboardingMode", "allowRegistration", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles and roles."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminEntry" },
+      "description": "Super Admin role lookup registry."
+    },
+    "/businesses/{businessId}": {
+      "schema": { "$ref": "#/entities/Business" },
+      "description": "Tenant business records keyed by unique businessId."
+    },
+    "/business_memberships/{membershipId}": {
+      "schema": { "$ref": "#/entities/BusinessMembership" },
+      "description": "User-to-business tenant access memberships."
+    },
+    "/shops/{slug}": {
+      "schema": { "$ref": "#/entities/Shop" },
+      "description": "Public storefront routing records keyed by unique URL slug."
+    },
+    "/businesses/{businessId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Products owned by a business tenant."
+    },
+    "/businesses/{businessId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders received by an approved business."
+    },
+    "/businesses/{businessId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/TenantCustomer" },
+      "description": "Customer records isolated per business tenant."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Platform-managed storefront categories."
+    },
+    "/platform_settings/{settingKey}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Global platform configuration."
+    }
+  }
+}

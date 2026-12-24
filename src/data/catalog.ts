@@ -1,6 +1,12 @@
 import type { PricingTier, Product, ServiceOffering } from '../types/store';
+import heroStorefrontImg from '../assets/images/hero_storefront_yola_1796997843724.jpg';
+import kaftanForestImg from '../assets/images/fashion_kaftan_forest_1796997843852.jpg';
+import ankaraDressImg from '../assets/images/fashion_ankara_dress_1796997844777.jpg';
+import agbadaGoldImg from '../assets/images/fashion_agbada_gold_1796997843871.jpg';
+import leatherBagImg from '../assets/images/fashion_leather_bag_1796997844452.jpg';
+import asoOkeCapImg from '../assets/images/fashion_aso_oke_cap_1796997844911.jpg';
 
-export const HERO_IMAGE_URL = '/src/assets/images/hero_storefront_yola_1796997843724.jpg';
+export const HERO_IMAGE_URL = heroStorefrontImg;
 
 export const SERVICE_FORM_OPTIONS = [
   'Business Website (₦10,000)',
@@ -128,7 +134,7 @@ export const DEMO_PRODUCTS: Product[] = [
       'Cut in a clean modern silhouette from breathable cotton-cashmere blend, finished with delicate gold threadwork along the mandarin collar and placket. Built for Friday prayers, formal meetings, and weekend celebrations across Yola.',
     fabricNote: 'Breathable 260gsm cotton-cashmere weave · Hand-finished embroidery',
     sizes: ['M', 'L', 'XL', 'XXL'],
-    imageUrl: '/src/assets/images/fashion_kaftan_forest_1796997843852.jpg',
+    imageUrl: kaftanForestImg,
     artworkVariant: 'photo',
     accentTone: '#0F2E22',
     secondaryTone: '#C59B48',
@@ -144,7 +150,7 @@ export const DEMO_PRODUCTS: Product[] = [
       'Tailored from 100% combed wax-print cotton in rich emerald, cream, and warm ochre motifs. Features a flattering adjustable wrap waist, soft sleeve cuffs, and deep side pockets suited for both office days and evening events.',
     fabricNote: '100% Dutch-style cotton wax print · Full cotton lining',
     sizes: ['S', 'M', 'L', 'XL'],
-    imageUrl: '/src/assets/images/fashion_ankara_dress_1796997844777.jpg',
+    imageUrl: ankaraDressImg,
     artworkVariant: 'photo',
     accentTone: '#174030',
     secondaryTone: '#D4A853',
@@ -160,7 +166,7 @@ export const DEMO_PRODUCTS: Product[] = [
       'A distinguished three-piece ensemble comprising the outer flowing gown, tailored inner tunic, and drawstring trousers. Features traditional northern Nigerian geometric chest embroidery executed in muted champagne gold thread.',
     fabricNote: 'Heavyweight stonewashed cotton · 3-piece complete set',
     sizes: ['M', 'L', 'XL', 'XXL'],
-    imageUrl: '/src/assets/images/fashion_agbada_gold_1796997843871.jpg',
+    imageUrl: agbadaGoldImg,
     artworkVariant: 'photo',
     accentTone: '#EDE5D4',
     secondaryTone: '#B88A38',
@@ -176,7 +182,7 @@ export const DEMO_PRODUCTS: Product[] = [
       'Hand-stitched from supple vegetable-tanned leather with reinforced rolled handles, protective brass base studs, and a spacious lined interior that fits a tablet, wallet, and daily essentials.',
     fabricNote: 'Full-grain Nigerian cowhide · Solid brushed brass hardware',
     sizes: ['One Size'],
-    imageUrl: '/src/assets/images/fashion_leather_bag_1796997844452.jpg',
+    imageUrl: leatherBagImg,
     artworkVariant: 'photo',
     accentTone: '#8A4F28',
     secondaryTone: '#C59B48',
@@ -192,7 +198,7 @@ export const DEMO_PRODUCTS: Product[] = [
       'Loom-woven in small batches with deep forest cotton warp and fine metallic gold weft lines. Holds a crisp cylindrical silhouette and pairs effortlessly with ivory, cream, or dark green kaftans.',
     fabricNote: 'Handwoven cotton Aso-Oke · Reinforced inner band',
     sizes: ['21.5"', '22"', '22.5"', '23"'],
-    imageUrl: '/src/assets/images/fashion_aso_oke_cap_1796997844911.jpg',
+    imageUrl: asoOkeCapImg,
     artworkVariant: 'photo',
     accentTone: '#0F2E22',
     secondaryTone: '#C59B48',

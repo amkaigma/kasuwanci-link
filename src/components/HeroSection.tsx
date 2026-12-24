@@ -5,9 +5,16 @@ import { HERO_IMAGE_URL } from '../data/catalog';
 interface HeroSectionProps {
   onGetStarted: () => void;
   onExploreDemo: () => void;
+  onBrowseShops: () => void;
+  onOpenPortal: () => void;
 }
 
-export function HeroSection({ onGetStarted, onExploreDemo }: HeroSectionProps) {
+export function HeroSection({
+  onGetStarted,
+  onExploreDemo,
+  onBrowseShops,
+  onOpenPortal,
+}: HeroSectionProps) {
   return (
     <section
       id="home"
@@ -53,6 +60,23 @@ export function HeroSection({ onGetStarted, onExploreDemo }: HeroSectionProps) {
               >
                 <Store className="w-4 h-4 text-[#8A631D]" />
                 Explore Demo Shop
+              </button>
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs sm:text-sm">
+              <button
+                type="button"
+                onClick={onOpenPortal}
+                className="font-semibold text-[#0F2E22] hover:text-[#8A631D] underline underline-offset-4 cursor-pointer"
+              >
+                Launch Your Business Dashboard
+              </button>
+              <button
+                type="button"
+                onClick={onBrowseShops}
+                className="font-semibold text-[#475950] hover:text-[#0F2E22] underline underline-offset-4 cursor-pointer"
+              >
+                Browse Live Local Storefronts
               </button>
             </div>
           </motion.div>
