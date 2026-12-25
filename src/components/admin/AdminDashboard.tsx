@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Ban,
   CheckCircle2,
   Clock,
@@ -17,6 +19,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Star,
   Store,
   Trash2,
   X,
@@ -28,11 +31,13 @@ import {
   fetchAllBusinessesForAdmin,
   fetchPlatformCategories,
   fetchPlatformSettings,
+  reorderFeaturedShops,
   savePlatformCategory,
   savePlatformSettings,
   seedDefaultProductCategories,
   syncAllPublishedSearchIndexesForAdmin,
   updateBusinessApprovalStatus,
+  updateBusinessFeaturedStatus,
 } from '../../services/platformService';
 import type {
   BusinessProfile,
@@ -44,9 +49,17 @@ import {
   mergeCategoriesWithDefaults,
   slugifyCategorySegment,
 } from '../../utils/categoryTaxonomy';
+import {
+  compareFeaturedShops,
+  isBusinessEligibleToBeFeatured,
+  MAX_FEATURED_ORDER,
+  MAX_FEATURED_SHOPS_HOME,
+  normalizeFeaturedOrder,
+} from '../../utils/featuredShops';
 import { BrandMark } from '../BrandMark';
+import { StorefrontCoverImage, StorefrontLogo } from '../StorefrontShared';
 
-type AdminTab = 'businesses' | 'categories' | 'settings';
+type AdminTab = 'businesses' | 'featured' | 'categories' | 'settings';
 
 interface AdminDashboardProps {
   onNavigateHome: () => void;
@@ -109,6 +122,11 @@ export function AdminDashboard({
   const [statusFilter, setStatusFilter] = useState<'all' | BusinessStatus>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [busyBusinessId, setBusyBusinessId] = useState<string | null>(null);
+
+  // Featured Shops management state
+  const [featuredSearch, setFeaturedSearch] = useState('');
+  const [featuredOrderDrafts, setFeaturedOrderDrafts] = useState<Record<string, string>>({});
+  const [reorderingFeatured, setReorderingFeatured] = useState(false);
 
   // Reason modal for Reject / Suspend
   const [moderationTarget, setModerationTarget] = useState<{
@@ -247,6 +265,10 @@ export function AdminDashboard({
                     : nextStatus === 'approved'
                       ? true
                       : item.isPublished,
+                isFeatured:
+                  nextStatus === 'rejected' || nextStatus === 'suspended'
+                    ? false
+                    : item.isFeatured,
               }
             : item
         )
@@ -262,6 +284,169 @@ export function AdminDashboard({
       );
     } finally {
       setBusyBusinessId(null);
+    }
+  };
+
+  const featuredBusinesses = useMemo(
+    () =>
+      businesses
+        .filter((b) => b.isFeatured === true)
+        .sort(compareFeaturedShops),
+    [businesses]
+  );
+
+  const eligibleUnfeaturedBusinesses = useMemo(() => {
+    const q = featuredSearch.trim().toLowerCase();
+    return businesses
+      .filter((b) => !b.isFeatured && isBusinessEligibleToBeFeatured(b))
+      .filter((b) => {
+        if (!q) return true;
+        return (
+          b.name.toLowerCase().includes(q) ||
+          b.slug.toLowerCase().includes(q) ||
+          b.category.toLowerCase().includes(q) ||
+          b.location.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [businesses, featuredSearch]);
+
+  const totalEligibleCount = useMemo(
+    () => businesses.filter((b) => isBusinessEligibleToBeFeatured(b)).length,
+    [businesses]
+  );
+
+  useEffect(() => {
+    setFeaturedOrderDrafts((prev) => {
+      const next: Record<string, string> = {};
+      for (const biz of featuredBusinesses) {
+        next[biz.businessId] =
+          prev[biz.businessId] !== undefined && prev[biz.businessId] !== ''
+            ? prev[biz.businessId]
+            : String(normalizeFeaturedOrder(biz.featuredOrder, 100));
+      }
+      return next;
+    });
+  }, [featuredBusinesses]);
+
+  const handleToggleFeatured = async (business: BusinessProfile, nextFeatured: boolean) => {
+    setErrorMessage('');
+    setActionNotice('');
+    setBusyBusinessId(business.businessId);
+    try {
+      const suggestedOrder = nextFeatured
+        ? Math.min(MAX_FEATURED_ORDER, (featuredBusinesses.length + 1) * 10)
+        : normalizeFeaturedOrder(business.featuredOrder, 100);
+      const result = await updateBusinessFeaturedStatus({
+        business,
+        isFeatured: nextFeatured,
+        featuredOrder: nextFeatured ? suggestedOrder : undefined,
+      });
+      setBusinesses((prev) =>
+        prev.map((item) =>
+          item.businessId === business.businessId
+            ? {
+                ...item,
+                isFeatured: result.isFeatured,
+                featuredOrder: result.featuredOrder,
+              }
+            : item
+        )
+      );
+      if (nextFeatured) {
+        setFeaturedOrderDrafts((prev) => ({
+          ...prev,
+          [business.businessId]: String(result.featuredOrder),
+        }));
+      }
+      setActionNotice(
+        nextFeatured
+          ? `${business.name} is now featured (display order ${result.featuredOrder}).`
+          : `${business.name} removed from Featured Shops.`
+      );
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Failed to update featured status.'
+      );
+    } finally {
+      setBusyBusinessId(null);
+    }
+  };
+
+  const handleSaveFeaturedOrder = async (business: BusinessProfile) => {
+    const raw = (featuredOrderDrafts[business.businessId] ?? '').trim();
+    const parsed = Number(raw);
+    if (!raw || !Number.isInteger(parsed) || parsed < 0 || parsed > MAX_FEATURED_ORDER) {
+      setErrorMessage(
+        `Display order must be a whole number between 0 and ${MAX_FEATURED_ORDER}.`
+      );
+      return;
+    }
+    setErrorMessage('');
+    setActionNotice('');
+    setBusyBusinessId(business.businessId);
+    try {
+      await updateBusinessFeaturedStatus({
+        business,
+        isFeatured: true,
+        featuredOrder: parsed,
+      });
+      setBusinesses((prev) =>
+        prev.map((item) =>
+          item.businessId === business.businessId
+            ? { ...item, isFeatured: true, featuredOrder: parsed }
+            : item
+        )
+      );
+      setActionNotice(`Updated featured order for ${business.name} to ${parsed}.`);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Failed to update featured shop order.'
+      );
+    } finally {
+      setBusyBusinessId(null);
+    }
+  };
+
+  const handleMoveFeatured = async (index: number, direction: -1 | 1) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= featuredBusinesses.length) return;
+    const reordered = [...featuredBusinesses];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(targetIdx, 0, moved);
+
+    const payload = reordered.map((business, idx) => ({
+      business,
+      featuredOrder: (idx + 1) * 10,
+    }));
+
+    setErrorMessage('');
+    setActionNotice('');
+    setReorderingFeatured(true);
+    try {
+      await reorderFeaturedShops(payload);
+      const orderMap = new Map(payload.map((p) => [p.business.businessId, p.featuredOrder]));
+      setBusinesses((prev) =>
+        prev.map((item) =>
+          orderMap.has(item.businessId)
+            ? { ...item, featuredOrder: orderMap.get(item.businessId) }
+            : item
+        )
+      );
+      setFeaturedOrderDrafts(() => {
+        const next: Record<string, string> = {};
+        for (const entry of payload) {
+          next[entry.business.businessId] = String(entry.featuredOrder);
+        }
+        return next;
+      });
+      setActionNotice('Featured Shops ordering saved.');
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Failed to reorder featured shops.'
+      );
+    } finally {
+      setReorderingFeatured(false);
     }
   };
 
@@ -642,6 +827,22 @@ export function AdminDashboard({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('featured')}
+            className={`min-h-10 px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center gap-2 cursor-pointer ${
+              activeTab === 'featured'
+                ? 'bg-[#0F2E22] text-[#FAF7F0]'
+                : 'text-[#354B41] hover:text-[#0F2E22]'
+            }`}
+          >
+            <Star
+              className={`w-4 h-4 ${
+                activeTab === 'featured' ? 'fill-[#E5C88B] text-[#E5C88B]' : 'text-[#8A631D]'
+              }`}
+            />
+            Featured Shops ({featuredBusinesses.length})
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('categories')}
             className={`min-h-10 px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center gap-2 cursor-pointer ${
               activeTab === 'categories'
@@ -775,6 +976,12 @@ export function AdminDashboard({
                             {biz.name}
                           </h2>
                           <BusinessStatusBadge status={biz.status} />
+                          {biz.isFeatured && (
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#8A631D]">
+                              <Star className="w-3.5 h-3.5 fill-[#C59B48] text-[#8A631D]" />
+                              Featured (#{normalizeFeaturedOrder(biz.featuredOrder, 100)})
+                            </span>
+                          )}
                           <span className="text-xs font-medium text-[#5E6E66]">
                             {biz.isPublished ? 'Published toggle ON' : 'Draft toggle OFF'}
                           </span>
@@ -808,6 +1015,26 @@ export function AdminDashboard({
                           <ExternalLink className="w-3.5 h-3.5 text-[#8A631D]" />
                           Preview Shop
                         </button>
+
+                        {(biz.isFeatured || isBusinessEligibleToBeFeatured(biz)) && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleToggleFeatured(biz, !biz.isFeatured)}
+                            className={`min-h-10 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border cursor-pointer disabled:opacity-60 ${
+                              biz.isFeatured
+                                ? 'text-[#8A631D] bg-[#FAF7F0] border-[#C59B48]/55 hover:border-[#8A631D]'
+                                : 'text-[#0F2E22] bg-[#FEF8EC] border-[#C59B48]/45 hover:border-[#8A631D]'
+                            }`}
+                          >
+                            <Star
+                              className={`w-3.5 h-3.5 ${
+                                biz.isFeatured ? 'fill-[#C59B48] text-[#8A631D]' : 'text-[#8A631D]'
+                              }`}
+                            />
+                            {biz.isFeatured ? 'Remove Featured' : 'Feature'}
+                          </button>
+                        )}
 
                         {biz.status !== 'approved' && (
                           <button
@@ -862,6 +1089,283 @@ export function AdminDashboard({
                 })}
               </div>
             )}
+          </div>
+        ) : activeTab === 'featured' ? (
+          <div className="space-y-6">
+            {/* Featured KPI Summary */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="p-5 rounded-xl bg-white border border-[#C59B48]/45">
+                <p className="text-xs font-medium text-[#5E6E66]">Currently Featured</p>
+                <p className="mt-2 font-mono-num text-3xl font-semibold text-[#8A631D]">
+                  {featuredBusinesses.length}
+                </p>
+                <p className="mt-1 text-xs text-[#6B7A72]">Manually curated by Super Admin</p>
+              </div>
+              <div className="p-5 rounded-xl bg-white border border-[#0F2E22]/12">
+                <p className="text-xs font-medium text-[#5E6E66]">
+                  Eligible (Approved &amp; Published)
+                </p>
+                <p className="mt-2 font-mono-num text-3xl font-semibold text-[#166534]">
+                  {totalEligibleCount}
+                </p>
+                <p className="mt-1 text-xs text-[#6B7A72]">Ready for spotlight placement</p>
+              </div>
+              <div className="p-5 rounded-xl bg-white border border-[#0F2E22]/12">
+                <p className="text-xs font-medium text-[#5E6E66]">Homepage Display Limit</p>
+                <p className="mt-2 font-mono-num text-3xl font-semibold text-[#0F2E22]">
+                  {MAX_FEATURED_SHOPS_HOME}
+                </p>
+                <p className="mt-1 text-xs text-[#6B7A72]">
+                  Lowest order numbers appear first on /
+                </p>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-[#FAF7F0] border border-[#0F2E22]/12 text-xs text-[#475950] leading-relaxed">
+              <strong className="text-[#0F2E22]">Security &amp; Visibility Rule:</strong> Only
+              approved, publicly published businesses can be featured. Pending, rejected,
+              suspended, and unpublished shops cannot appear publicly even if previously flagged.
+              Business owners cannot modify featured status or ordering.
+            </div>
+
+            {/* Currently Featured Ordered List */}
+            <section className="rounded-xl bg-white border border-[#0F2E22]/12 p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#0F2E22]/10">
+                <div>
+                  <h2 className="font-display text-xl sm:text-2xl font-semibold text-[#0F2E22]">
+                    Currently Featured Shops ({featuredBusinesses.length})
+                  </h2>
+                  <p className="text-xs text-[#5E6E66] mt-0.5">
+                    Lower order numbers display first on the homepage and Featured Shops tab.
+                  </p>
+                </div>
+              </div>
+
+              {featuredBusinesses.length === 0 ? (
+                <div className="py-10 text-center space-y-2">
+                  <Star className="w-8 h-8 text-[#8A631D] mx-auto opacity-75" />
+                  <p className="text-sm font-semibold text-[#0F2E22]">No shops featured yet</p>
+                  <p className="text-xs text-[#5E6E66]">
+                    Select an eligible approved &amp; published business below to highlight it.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {featuredBusinesses.map((biz, idx) => {
+                    const isBusy = busyBusinessId === biz.businessId || reorderingFeatured;
+                    const showsOnHome =
+                      isBusinessEligibleToBeFeatured(biz) && idx < MAX_FEATURED_SHOPS_HOME;
+                    return (
+                      <article
+                        key={biz.businessId}
+                        className="rounded-xl bg-[#FAF7F0] border border-[#C59B48]/40 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                      >
+                        <div className="flex items-start gap-3.5 min-w-0">
+                          <div className="hidden sm:block w-20 h-14 rounded-lg overflow-hidden shrink-0 border border-[#0F2E22]/10">
+                            <StorefrontCoverImage
+                              src={biz.bannerUrl}
+                              alt={`${biz.name} banner`}
+                              className="w-20 h-14"
+                            />
+                          </div>
+                          <StorefrontLogo
+                            src={biz.logoUrl}
+                            name={biz.name}
+                            sizeClass="w-12 h-12 text-sm"
+                          />
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="font-display text-lg font-semibold text-[#0F2E22] truncate">
+                                {biz.name}
+                              </h3>
+                              <BusinessStatusBadge status={biz.status} />
+                              {!biz.isPublished && (
+                                <span className="text-xs font-semibold text-[#9A5B13]">
+                                  · Hidden (owner unpublished)
+                                </span>
+                              )}
+                              {showsOnHome && (
+                                <span className="text-xs font-semibold text-[#8A631D]">
+                                  · Homepage Slot #{idx + 1}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-[#475950] flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                              <span className="font-mono-num text-[#0F2E22]">/shop/{biz.slug}</span>
+                              <span>{biz.category}</span>
+                              <span>{biz.location}</span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <div className="inline-flex items-center gap-1.5">
+                            <label
+                              htmlFor={`featured-order-${biz.businessId}`}
+                              className="text-xs font-semibold text-[#475950]"
+                            >
+                              Order
+                            </label>
+                            <input
+                              id={`featured-order-${biz.businessId}`}
+                              type="number"
+                              min={0}
+                              max={MAX_FEATURED_ORDER}
+                              value={featuredOrderDrafts[biz.businessId] ?? ''}
+                              onChange={(e) =>
+                                setFeaturedOrderDrafts((prev) => ({
+                                  ...prev,
+                                  [biz.businessId]: e.target.value,
+                                }))
+                              }
+                              className="w-20 min-h-9 px-2 py-1 font-mono-num text-xs rounded-lg bg-white border border-[#0F2E22]/20"
+                            />
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleSaveFeaturedOrder(biz)}
+                              className="min-h-9 px-3 py-1 text-xs font-semibold text-[#0F2E22] bg-white border border-[#0F2E22]/20 hover:border-[#0F2E22] rounded-lg cursor-pointer disabled:opacity-50"
+                            >
+                              Save
+                            </button>
+                          </div>
+
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={isBusy || idx === 0}
+                              onClick={() => void handleMoveFeatured(idx, -1)}
+                              aria-label={`Move ${biz.name} up`}
+                              title="Move up"
+                              className="min-h-9 w-9 inline-flex items-center justify-center rounded-lg bg-white border border-[#0F2E22]/18 text-[#0F2E22] hover:border-[#0F2E22] cursor-pointer disabled:opacity-40"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy || idx === featuredBusinesses.length - 1}
+                              onClick={() => void handleMoveFeatured(idx, 1)}
+                              aria-label={`Move ${biz.name} down`}
+                              title="Move down"
+                              className="min-h-9 w-9 inline-flex items-center justify-center rounded-lg bg-white border border-[#0F2E22]/18 text-[#0F2E22] hover:border-[#0F2E22] cursor-pointer disabled:opacity-40"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => onOpenStorefront(biz.slug)}
+                            className="min-h-9 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F2E22] bg-white border border-[#0F2E22]/18 hover:border-[#0F2E22] rounded-lg cursor-pointer"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5 text-[#8A631D]" />
+                            Preview Shop
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleToggleFeatured(biz, false)}
+                            className="min-h-9 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#7A271A] bg-[#FDF2F0] hover:bg-[#F9E3DF] border border-[#9E3B2B]/25 rounded-lg cursor-pointer disabled:opacity-50"
+                          >
+                            Remove Featured
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Eligible Approved & Published Shops */}
+            <section className="rounded-xl bg-white border border-[#0F2E22]/12 p-5 sm:p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#0F2E22]/10">
+                <div>
+                  <h2 className="font-display text-xl sm:text-2xl font-semibold text-[#0F2E22]">
+                    Eligible Shops ({eligibleUnfeaturedBusinesses.length})
+                  </h2>
+                  <p className="text-xs text-[#5E6E66] mt-0.5">
+                    Approved and publicly published storefronts available to feature.
+                  </p>
+                </div>
+
+                <div className="relative w-full sm:w-72">
+                  <Search className="w-4 h-4 text-[#5E6E66] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={featuredSearch}
+                    onChange={(e) => setFeaturedSearch(e.target.value)}
+                    placeholder="Search eligible shops..."
+                    aria-label="Search eligible shops to feature"
+                    className="w-full min-h-10 pl-9 pr-3 py-2 text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/18 focus:outline-none focus:border-[#0F2E22]"
+                  />
+                </div>
+              </div>
+
+              {eligibleUnfeaturedBusinesses.length === 0 ? (
+                <p className="py-6 text-sm text-[#5E6E66] text-center">
+                  {totalEligibleCount === featuredBusinesses.filter(isBusinessEligibleToBeFeatured).length
+                    ? 'All eligible approved & published shops are currently featured.'
+                    : 'No eligible shops match your search.'}
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {eligibleUnfeaturedBusinesses.map((biz) => {
+                    const isBusy = busyBusinessId === biz.businessId;
+                    return (
+                      <article
+                        key={biz.businessId}
+                        className="rounded-xl bg-[#FAF7F0] border border-[#0F2E22]/12 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <StorefrontLogo
+                            src={biz.logoUrl}
+                            name={biz.name}
+                            sizeClass="w-12 h-12 text-sm"
+                          />
+                          <div className="min-w-0">
+                            <h3 className="font-display text-lg font-semibold text-[#0F2E22] truncate">
+                              {biz.name}
+                            </h3>
+                            <p className="text-xs text-[#5E6E66] truncate">
+                              {biz.category} · {biz.location}
+                            </p>
+                            <p className="text-[11px] font-mono-num text-[#0F2E22] truncate">
+                              /shop/{biz.slug}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onOpenStorefront(biz.slug)}
+                            className="min-h-10 inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0F2E22] bg-white border border-[#0F2E22]/18 hover:border-[#0F2E22] rounded-lg cursor-pointer"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5 text-[#8A631D]" />
+                            Preview
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleToggleFeatured(biz, true)}
+                            className="min-h-10 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#FAF7F0] bg-[#0F2E22] hover:bg-[#174030] rounded-lg cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                          >
+                            {isBusy ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Star className="w-3.5 h-3.5 text-[#E5C88B]" />
+                            )}
+                            Feature Shop
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           </div>
         ) : activeTab === 'categories' ? (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

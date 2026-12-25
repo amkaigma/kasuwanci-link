@@ -56,6 +56,12 @@ import {
   validatePriceRange,
   type MarketplaceSearchFilters,
 } from '../utils/marketplaceSearch';
+import {
+  filterAndSortFeaturedShops,
+  MAX_FEATURED_SHOPS_HOME,
+  normalizeFeaturedOrder,
+  validateFeaturedUpdate,
+} from '../utils/featuredShops';
 
 export const PRIMARY_SUPER_ADMIN_EMAIL = 'abdalkaigama@gmail.com';
 export const MAX_ORDER_LINE_ITEMS = 8;
@@ -979,6 +985,28 @@ export async function fetchPublishedShops(): Promise<ShopProfile[]> {
   }
 }
 
+export async function fetchFeaturedShops(
+  maxItems = MAX_FEATURED_SHOPS_HOME
+): Promise<ShopProfile[]> {
+  try {
+    const q = query(
+      collection(db, 'shops'),
+      where('isPubliclyVisible', '==', true),
+      where('isFeatured', '==', true),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    const list = snap.docs.map((d) => d.data() as ShopProfile);
+    return filterAndSortFeaturedShops(list, maxItems);
+  } catch (error) {
+    if (isMissingCompositeIndexError(error)) {
+      const published = await fetchPublishedShops();
+      return filterAndSortFeaturedShops(published, maxItems);
+    }
+    handleFirestoreError(error, OperationType.LIST, 'shops');
+  }
+}
+
 export interface StorefrontLoadResult {
   shop: ShopProfile | null;
   statusReason?: string;
@@ -1877,36 +1905,44 @@ export async function updateBusinessApprovalStatus(params: {
   const { business, nextStatus, statusReason, reviewerEmail } = params;
   const path = `businesses/${business.businessId}`;
 
-  const nextPublished =
-    nextStatus === 'rejected' || nextStatus === 'suspended'
-      ? false
-      : nextStatus === 'approved'
-        ? true
-        : business.isPublished;
+  const isRevoked = nextStatus === 'rejected' || nextStatus === 'suspended';
+  const nextPublished = isRevoked
+    ? false
+    : nextStatus === 'approved'
+      ? true
+      : business.isPublished;
   const isPubliclyVisible = nextStatus === 'approved' && nextPublished;
   const cleanReason = (statusReason || '').trim().slice(0, 300);
 
   try {
     const batch = writeBatch(db);
     const businessRef = doc(db, 'businesses', business.businessId);
-    batch.update(businessRef, {
+    const businessUpdatePayload: Record<string, unknown> = {
       status: nextStatus,
       statusReason: cleanReason,
       reviewedBy: reviewerEmail.trim().slice(0, 160),
       reviewedAt: serverTimestamp(),
       isPublished: nextPublished,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (isRevoked) {
+      businessUpdatePayload.isFeatured = false;
+    }
+    batch.update(businessRef, businessUpdatePayload);
 
     const shopRef = doc(db, 'shops', business.slug);
     const shopSnap = await getDoc(shopRef).catch(() => null);
     if (shopSnap && shopSnap.exists()) {
-      batch.update(shopRef, {
+      const shopUpdatePayload: Record<string, unknown> = {
         businessStatus: nextStatus,
         isPublished: nextPublished,
         isPubliclyVisible,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (isRevoked) {
+        shopUpdatePayload.isFeatured = false;
+      }
+      batch.update(shopRef, shopUpdatePayload);
     }
 
     // Keep public search index visibility synchronized inside the same atomic approval batch
@@ -1949,6 +1985,118 @@ export async function updateBusinessApprovalStatus(params: {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateBusinessFeaturedStatus(params: {
+  business: BusinessProfile;
+  isFeatured: boolean;
+  featuredOrder?: number;
+}): Promise<{ isFeatured: boolean; featuredOrder: number }> {
+  const { business, isFeatured, featuredOrder } = params;
+  const path = `businesses/${business.businessId}`;
+  const businessRef = doc(db, 'businesses', business.businessId);
+
+  try {
+    const liveBizSnap = await getDoc(businessRef);
+    if (!liveBizSnap.exists()) {
+      throw new Error('This business record no longer exists in Firestore.');
+    }
+    const liveBiz = {
+      ...(liveBizSnap.data() as BusinessProfile),
+      businessId: business.businessId,
+    };
+
+    const validation = validateFeaturedUpdate(liveBiz, isFeatured, featuredOrder);
+    if (!validation.valid) {
+      throw new Error(validation.error || 'This business cannot be featured right now.');
+    }
+
+    const shopRef = doc(db, 'shops', liveBiz.slug);
+    const shopSnap = await getDoc(shopRef);
+    if (isFeatured && !shopSnap.exists()) {
+      throw new Error(
+        `Public storefront record /shops/${liveBiz.slug} does not exist yet. Ask the owner to save their storefront profile first.`
+      );
+    }
+
+    const batch = writeBatch(db);
+    const bizPayload: Record<string, unknown> = {
+      isFeatured: Boolean(isFeatured),
+      updatedAt: serverTimestamp(),
+    };
+    const shopPayload: Record<string, unknown> = {
+      isFeatured: Boolean(isFeatured),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (isFeatured) {
+      bizPayload.featuredOrder = validation.normalizedOrder;
+      bizPayload.featuredAt = serverTimestamp();
+      shopPayload.featuredOrder = validation.normalizedOrder;
+      shopPayload.featuredAt = serverTimestamp();
+    } else if (featuredOrder !== undefined) {
+      bizPayload.featuredOrder = validation.normalizedOrder;
+      shopPayload.featuredOrder = validation.normalizedOrder;
+    }
+
+    batch.update(businessRef, bizPayload);
+    if (shopSnap.exists()) {
+      batch.update(shopRef, shopPayload);
+    }
+
+    await batch.commit();
+    return {
+      isFeatured: Boolean(isFeatured),
+      featuredOrder: validation.normalizedOrder,
+    };
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('cannot be featured') ||
+        error.message.includes('no longer exists') ||
+        error.message.includes('Only approved') ||
+        error.message.includes('whole number') ||
+        error.message.includes('does not exist yet'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function reorderFeaturedShops(
+  orderedItems: Array<{ business: BusinessProfile; featuredOrder: number }>
+): Promise<void> {
+  if (orderedItems.length === 0) return;
+
+  try {
+    const batch = writeBatch(db);
+    for (const item of orderedItems.slice(0, 50)) {
+      const cleanOrder = normalizeFeaturedOrder(item.featuredOrder, 100);
+      const businessRef = doc(db, 'businesses', item.business.businessId);
+      const bizSnap = await getDoc(businessRef);
+      if (!bizSnap.exists()) continue;
+      const liveBiz = bizSnap.data() as BusinessProfile;
+      if (!liveBiz.isFeatured) continue;
+
+      batch.update(businessRef, {
+        featuredOrder: cleanOrder,
+        updatedAt: serverTimestamp(),
+      });
+
+      const shopRef = doc(db, 'shops', liveBiz.slug || item.business.slug);
+      const shopSnap = await getDoc(shopRef);
+      if (shopSnap.exists()) {
+        batch.update(shopRef, {
+          featuredOrder: cleanOrder,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'businesses');
   }
 }
 

@@ -190,6 +190,7 @@ service cloud.firestore {
           'storefrontAddress', 'instagramUrl', 'facebookUrl', 'tiktokUrl',
           'websiteUrl', 'openingStatus', 'openingHours', 'status',
           'statusReason', 'reviewedBy', 'reviewedAt', 'isPublished',
+          'isFeatured', 'featuredOrder', 'featuredAt',
           'createdAt', 'updatedAt'
         ]) &&
         data.businessId is string && data.businessId == businessId && isValidId(data.businessId) &&
@@ -220,6 +221,9 @@ service cloud.firestore {
         (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 160)) &&
         (!('reviewedAt' in data) || data.reviewedAt is timestamp) &&
         data.isPublished is bool &&
+        (!('isFeatured' in data) || data.isFeatured is bool) &&
+        (!('featuredOrder' in data) || (data.featuredOrder is int && data.featuredOrder >= 0 && data.featuredOrder <= 1000)) &&
+        (!('featuredAt' in data) || data.featuredAt is timestamp) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -256,7 +260,8 @@ service cloud.firestore {
           'category', 'location', 'storefrontPhone', 'whatsappNumber',
           'storefrontAddress', 'instagramUrl', 'facebookUrl', 'tiktokUrl',
           'websiteUrl', 'openingStatus', 'openingHours', 'businessStatus',
-          'isPublished', 'isPubliclyVisible', 'createdAt', 'updatedAt'
+          'isPublished', 'isPubliclyVisible', 'isFeatured', 'featuredOrder',
+          'featuredAt', 'createdAt', 'updatedAt'
         ]) &&
         data.shopId is string && data.shopId == slug && isValidSlug(data.shopId) &&
         data.slug is string && data.slug == slug && isValidSlug(data.slug) &&
@@ -286,6 +291,9 @@ service cloud.firestore {
         data.isPublished is bool &&
         data.isPubliclyVisible is bool &&
         data.isPubliclyVisible == (data.businessStatus == 'approved' && data.isPublished == true) &&
+        (!('isFeatured' in data) || data.isFeatured is bool) &&
+        (!('featuredOrder' in data) || (data.featuredOrder is int && data.featuredOrder >= 0 && data.featuredOrder <= 1000)) &&
+        (!('featuredAt' in data) || data.featuredAt is timestamp) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -548,6 +556,9 @@ service cloud.firestore {
         isValidBusiness(incoming(), businessId) &&
         incoming().ownerId == request.auth.uid &&
         incoming().status == 'pending' &&
+        (!('isFeatured' in incoming()) || incoming().isFeatured == false) &&
+        !('featuredOrder' in incoming()) &&
+        !('featuredAt' in incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
@@ -560,9 +571,16 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           (isSuperAdmin() &&
-            (!(incoming().status in ['rejected', 'suspended']) || incoming().isPublished == false) &&
+            (!(incoming().status in ['rejected', 'suspended']) || (
+              incoming().isPublished == false &&
+              (!('isFeatured' in incoming()) || incoming().isFeatured == false)
+            )) &&
+            ((!('isFeatured' in incoming()) || incoming().isFeatured == false) ||
+              (incoming().status == 'approved' && incoming().isPublished == true) ||
+              ('isFeatured' in existing() && existing().isFeatured == true && incoming().isFeatured == true && incoming().status == 'approved')) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'statusReason', 'reviewedBy', 'reviewedAt', 'isPublished', 'updatedAt'
+              'status', 'statusReason', 'reviewedBy', 'reviewedAt', 'isPublished',
+              'isFeatured', 'featuredOrder', 'featuredAt', 'updatedAt'
             ])
           ) ||
           (isVerifiedUser() &&
@@ -736,6 +754,9 @@ service cloud.firestore {
         incoming().ownerId == request.auth.uid &&
         incoming().businessStatus == 'pending' &&
         incoming().isPubliclyVisible == false &&
+        (!('isFeatured' in incoming()) || incoming().isFeatured == false) &&
+        !('featuredOrder' in incoming()) &&
+        !('featuredAt' in incoming()) &&
         isBusinessOwner(incoming().businessId) &&
         incoming().tenantId == get(/databases/$(database)/documents/businesses/$(incoming().businessId)).data.tenantId &&
         incoming().createdAt == request.time &&
@@ -751,9 +772,16 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           (isSuperAdmin() &&
-            (!(incoming().businessStatus in ['rejected', 'suspended']) || incoming().isPublished == false) &&
+            (!(incoming().businessStatus in ['rejected', 'suspended']) || (
+              incoming().isPublished == false &&
+              (!('isFeatured' in incoming()) || incoming().isFeatured == false)
+            )) &&
+            ((!('isFeatured' in incoming()) || incoming().isFeatured == false) ||
+              incoming().isPubliclyVisible == true ||
+              ('isFeatured' in existing() && existing().isFeatured == true && incoming().isFeatured == true && incoming().businessStatus == 'approved')) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'businessStatus', 'isPublished', 'isPubliclyVisible', 'updatedAt'
+              'businessStatus', 'isPublished', 'isPubliclyVisible',
+              'isFeatured', 'featuredOrder', 'featuredAt', 'updatedAt'
             ])
           ) ||
           (isVerifiedUser() &&

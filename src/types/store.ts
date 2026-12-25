@@ -110,6 +110,9 @@ export interface BusinessProfile {
   reviewedBy?: string;
   reviewedAt?: Timestamp;
   isPublished: boolean;
+  isFeatured?: boolean;
+  featuredOrder?: number;
+  featuredAt?: Timestamp;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -140,6 +143,9 @@ export interface ShopProfile {
   businessStatus: BusinessStatus;
   isPublished: boolean;
   isPubliclyVisible: boolean;
+  isFeatured?: boolean;
+  featuredOrder?: number;
+  featuredAt?: Timestamp;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

@@ -217,6 +217,19 @@
           "type": "boolean",
           "description": "Owner storefront visibility toggle (effective publicly only when status == approved)."
         },
+        "isFeatured": {
+          "type": "boolean",
+          "description": "Manually curated Featured Shop status controlled exclusively by Super Admin (effective publicly only when status == approved and isPublished == true)."
+        },
+        "featuredOrder": {
+          "type": "integer",
+          "description": "Display ordering index (0..1000, lower appears first) controlled exclusively by Super Admin."
+        },
+        "featuredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when Super Admin featured this business or updated its featured placement."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -405,6 +418,19 @@
         "isPubliclyVisible": {
           "type": "boolean",
           "description": "True if and only if businessStatus == approved AND isPublished == true."
+        },
+        "isFeatured": {
+          "type": "boolean",
+          "description": "Manually curated Featured Shop flag synced by Super Admin from parent Business."
+        },
+        "featuredOrder": {
+          "type": "integer",
+          "description": "Display ordering index (0..1000, lower appears first) controlled exclusively by Super Admin."
+        },
+        "featuredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when Super Admin featured this shop."
         },
         "createdAt": {
           "type": "string",

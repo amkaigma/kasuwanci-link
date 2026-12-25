@@ -69,11 +69,13 @@ export function StorefrontCoverImage({
   src,
   alt,
   className = 'h-28',
+  hoverZoom = false,
   children,
 }: {
   src?: string;
   alt: string;
   className?: string;
+  hoverZoom?: boolean;
   children?: React.ReactNode;
 }) {
   const [broken, setBroken] = useState(false);
@@ -90,7 +92,7 @@ export function StorefrontCoverImage({
           alt={alt}
           referrerPolicy="no-referrer"
           onError={() => setBroken(true)}
-          className="w-full h-full object-cover"
+          className={`w-full h-full object-cover ${hoverZoom ? 'group-hover:scale-[1.03] transition-transform duration-300' : ''}`}
         />
       ) : (
         <div
@@ -114,11 +116,13 @@ export function StorefrontLogo({
   name,
   sizeClass = 'w-14 h-14 text-lg',
   ringClass = 'border border-[#0F2E22]/12',
+  fit = 'contain',
 }: {
   src?: string;
   name: string;
   sizeClass?: string;
   ringClass?: string;
+  fit?: 'cover' | 'contain';
 }) {
   const [broken, setBroken] = useState(false);
   useEffect(() => {
@@ -132,19 +136,23 @@ export function StorefrontLogo({
 
   if (src && src.trim() && !broken) {
     return (
-      <img
-        src={src}
-        alt={`${name} logo`}
-        referrerPolicy="no-referrer"
-        onError={() => setBroken(true)}
-        className={`${sizeClass} rounded-xl object-cover bg-[#FAF7F0] shrink-0 ${ringClass}`}
-      />
+      <div
+        className={`${sizeClass} aspect-square rounded-xl bg-white overflow-hidden shrink-0 flex items-center justify-center ${ringClass}`}
+      >
+        <img
+          src={src}
+          alt={`${name} logo`}
+          referrerPolicy="no-referrer"
+          onError={() => setBroken(true)}
+          className={`w-full h-full ${fit === 'cover' ? 'object-cover' : 'object-contain p-1'}`}
+        />
+      </div>
     );
   }
 
   return (
     <div
-      className={`${sizeClass} rounded-xl bg-[#0F2E22] text-[#E5C88B] font-display font-semibold flex items-center justify-center shrink-0 ${ringClass}`}
+      className={`${sizeClass} aspect-square rounded-xl bg-[#0F2E22] text-[#E5C88B] font-display font-semibold flex items-center justify-center shrink-0 ${ringClass}`}
     >
       {initials || 'KL'}
     </div>

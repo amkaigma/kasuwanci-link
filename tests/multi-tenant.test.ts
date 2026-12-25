@@ -179,6 +179,21 @@ test('1. Schema Blueprint, Firestore Rules & Storage Rules parity for Phase 1.5 
   assert.match(firestoreRules, /optionalFieldMatches\(/);
   assert.match(firestoreRules, /match \/categories\/\{categoryId\}[\s\S]*isSuperAdmin\(\)/);
 
+  // Phase 3.3 Featured Shops blueprint, rules, and service invariants
+  assert.ok(blueprint.entities.Business.properties?.isFeatured);
+  assert.ok(blueprint.entities.Business.properties?.featuredOrder);
+  assert.ok(blueprint.entities.Business.properties?.featuredAt);
+  assert.ok(blueprint.entities.Shop.properties?.isFeatured);
+  assert.ok(blueprint.entities.Shop.properties?.featuredOrder);
+  assert.ok(blueprint.entities.Shop.properties?.featuredAt);
+  assert.match(firestoreRules, /\(!\('isFeatured' in incoming\(\)\) \|\| incoming\(\)\.isFeatured == false\)/);
+  assert.match(firestoreRules, /!\('featuredOrder' in incoming\(\)\)/);
+  assert.match(firestoreRules, /!\('featuredAt' in incoming\(\)\)/);
+  assert.match(firestoreRules, /'isFeatured', 'featuredOrder', 'featuredAt', 'updatedAt'/);
+  assert.match(platformService, /export async function fetchFeaturedShops/);
+  assert.match(platformService, /export async function updateBusinessFeaturedStatus/);
+  assert.match(platformService, /export async function reorderFeaturedShops/);
+
   // Firebase singleton app guard & browser long-polling config
   const firebaseLib = fs.readFileSync(path.join(ROOT, 'src/lib/firebase.ts'), 'utf-8');
   assert.match(firebaseLib, /getApps\(\)\.length > 0 \? getApp\(\) : initializeApp/);
@@ -312,6 +327,7 @@ test('2. Live server API endpoints, upload disabling & quote validation respond 
   for (const route of [
     '/',
     '/shops',
+    '/shops?view=featured',
     '/categories',
     '/category/fashion-clothing',
     '/login',
@@ -524,6 +540,80 @@ test('3. Deployed Firestore Security Rules reject unauthorized public access, st
     403,
     'Non-admin/unauthenticated write to /categories must be denied'
   );
+
+  // Phase 3.3: Public Featured Shops query + unauthorized write protection
+  const publicFeaturedQuery = await fetch(
+    `${FIRESTORE_REST_BASE}:runQuery?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'shops' }],
+          where: {
+            compositeFilter: {
+              op: 'AND',
+              filters: [
+                {
+                  fieldFilter: {
+                    field: { fieldPath: 'isPubliclyVisible' },
+                    op: 'EQUAL',
+                    value: { booleanValue: true },
+                  },
+                },
+                {
+                  fieldFilter: {
+                    field: { fieldPath: 'isFeatured' },
+                    op: 'EQUAL',
+                    value: { booleanValue: true },
+                  },
+                },
+              ],
+            },
+          },
+          limit: 6,
+        },
+      }),
+    }
+  );
+  // 200 when composite index exists or Enterprise auto-serves; 400 FAILED_PRECONDITION if optional index not yet created
+  assert.ok(
+    publicFeaturedQuery.status === 200 || publicFeaturedQuery.status === 400,
+    `Expected 200 (or 400 if optional composite index missing) on Featured Shops query, got ${publicFeaturedQuery.status}`
+  );
+
+  const spoofFeatureBiz = await fetch(
+    `${FIRESTORE_REST_BASE}/businesses/biz_spoof_featured?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          businessId: { stringValue: 'biz_spoof_featured' },
+          isFeatured: { booleanValue: true },
+          featuredOrder: { integerValue: '1' },
+        },
+      }),
+    }
+  );
+  assert.equal(spoofFeatureBiz.status, 403, 'Unauthorized write setting isFeatured on /businesses must be denied');
+
+  const spoofFeatureShop = await fetch(
+    `${FIRESTORE_REST_BASE}/shops/spoof-featured-shop?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          shopId: { stringValue: 'spoof-featured-shop' },
+          slug: { stringValue: 'spoof-featured-shop' },
+          isFeatured: { booleanValue: true },
+          featuredOrder: { integerValue: '1' },
+        },
+      }),
+    }
+  );
+  assert.equal(spoofFeatureShop.status, 403, 'Unauthorized write setting isFeatured on /shops must be denied');
 
   // Startup connection check path must be reachable (200 or 404 when doc not created, never 403/500)
   const testConnRes = await fetch(

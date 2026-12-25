@@ -49,6 +49,13 @@ export function Footer({ onNavigate, onNavigateRoute }: FooterProps) {
             </button>
             <button
               type="button"
+              onClick={() => onNavigateRoute('/shops?view=featured')}
+              className="text-[#D8E2DC] hover:text-[#E5C88B] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Featured Shops
+            </button>
+            <button
+              type="button"
               onClick={() => onNavigateRoute('/shops')}
               className="text-[#D8E2DC] hover:text-[#E5C88B] transition-colors whitespace-nowrap cursor-pointer"
             >

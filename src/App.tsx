@@ -8,6 +8,7 @@ import { CategoryShowcaseSection } from './components/CategoryShowcaseSection';
 import { ContactSection, type PreselectedServiceState } from './components/ContactSection';
 import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { DemoShopSection } from './components/DemoShopSection';
+import { FeaturedShopsSection } from './components/FeaturedShopsSection';
 import { Footer } from './components/Footer';
 import { HeroSection } from './components/HeroSection';
 import { MarketplaceSection } from './components/MarketplaceSection';
@@ -258,10 +259,12 @@ export default function App() {
   if (route.view === 'shops') {
     const params = new URLSearchParams(locationSearch);
     const initialTab = params.get('tab') === 'products' ? 'products' : 'shops';
+    const initialView = params.get('view') === 'featured' ? 'featured' : 'all';
     const initialQuery = params.get('q') || '';
     return (
       <StorefrontsDirectoryPage
         initialTab={initialTab}
+        initialView={initialView}
         initialQuery={initialQuery}
         onOpenStorefront={(slug) => navigateRoute(`/shop/${encodeURIComponent(slug)}`)}
         onNavigateHome={() => navigateRoute('/')}
@@ -341,6 +344,12 @@ export default function App() {
         <CategoryShowcaseSection
           onOpenCategory={(slug) => navigateRoute(`/category/${encodeURIComponent(slug)}`)}
           onViewAllCategories={() => navigateRoute('/categories')}
+        />
+
+        <FeaturedShopsSection
+          onOpenStorefront={(slug) => navigateRoute(`/shop/${encodeURIComponent(slug)}`)}
+          onViewAllShops={() => navigateRoute('/shops')}
+          onViewFeatured={() => navigateRoute('/shops?view=featured')}
         />
 
         <MarketplaceSection
