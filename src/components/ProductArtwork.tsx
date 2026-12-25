@@ -4,6 +4,7 @@ import type { ArtworkVariant } from '../types/store';
 interface ProductArtworkProps {
   name: string;
   imageUrl?: string;
+  imagePosition?: 'center' | 'top';
   variant: ArtworkVariant;
   accentTone: string;
   secondaryTone: string;
@@ -13,6 +14,7 @@ interface ProductArtworkProps {
 export function ProductArtwork({
   name,
   imageUrl,
+  imagePosition = 'center',
   variant,
   accentTone,
   secondaryTone,
@@ -24,15 +26,17 @@ export function ProductArtwork({
   }, [imageUrl]);
 
   if (imageUrl && !imgFailed && variant === 'photo') {
+    const positionClass = imagePosition === 'top' ? 'object-top' : 'object-center';
     return (
-      <div className={`relative w-full h-full bg-[#EFE9DC] overflow-hidden ${className}`}>
+      <div className={`relative w-full h-full bg-[#F6F1E6] overflow-hidden ${className}`}>
         <img
           src={imageUrl}
           alt={name}
           referrerPolicy="no-referrer"
           loading="lazy"
+          decoding="async"
           onError={() => setImgFailed(true)}
-          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          className={`w-full h-full object-cover ${positionClass} transition-transform duration-500 ease-out group-hover:scale-[1.035]`}
         />
       </div>
     );

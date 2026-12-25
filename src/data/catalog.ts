@@ -1,10 +1,17 @@
 import type { PricingTier, Product, ServiceOffering } from '../types/store';
 import heroStorefrontImg from '../assets/images/hero_storefront_yola_1796997843724.jpg';
-import kaftanForestImg from '../assets/images/fashion_kaftan_forest_1796997843852.jpg';
-import ankaraDressImg from '../assets/images/fashion_ankara_dress_1796997844777.jpg';
-import agbadaGoldImg from '../assets/images/fashion_agbada_gold_1796997843871.jpg';
-import leatherBagImg from '../assets/images/fashion_leather_bag_1796997844452.jpg';
-import asoOkeCapImg from '../assets/images/fashion_aso_oke_cap_1796997844911.jpg';
+import kaftanForestImg from '../assets/images/zaria_forest_kaftan_clean_1798130883066.jpg';
+import ankaraDressImg from '../assets/images/ankara_wrap_dress_clean_1798130883524.jpg';
+import agbadaGoldImg from '../assets/images/lamido_ivory_agbada_model_1798130884619.jpg';
+import leatherBagImg from '../assets/images/jimeta_leather_tote_clean_1798130883217.jpg';
+import asoOkeCapImg from '../assets/images/aso_oke_kufi_clean_1798130884057.jpg';
+import adireBoubouImg from '../assets/images/adire_boubou_model_1798130323746.jpg';
+import suedeHalfShoeImg from '../assets/images/suede_half_shoe_1798130323172.jpg';
+import zannaBukarCapImg from '../assets/images/zanna_bukar_cap_1798130325360.jpg';
+import creamLinenSetImg from '../assets/images/cream_linen_set_1798130325636.jpg';
+import leatherCrossSandalsImg from '../assets/images/leather_cross_sandals_1798130325390.jpg';
+import silkHeadwrapScarfImg from '../assets/images/silk_headwrap_scarf_1798130325808.jpg';
+import forgedBrassCuffImg from '../assets/images/forged_brass_cuff_1798130880818.jpg';
 
 export const HERO_IMAGE_URL = heroStorefrontImg;
 
@@ -135,6 +142,7 @@ export const DEMO_PRODUCTS: Product[] = [
     fabricNote: 'Breathable 260gsm cotton-cashmere weave · Hand-finished embroidery',
     sizes: ['M', 'L', 'XL', 'XXL'],
     imageUrl: kaftanForestImg,
+    imagePosition: 'top',
     artworkVariant: 'photo',
     accentTone: '#0F2E22',
     secondaryTone: '#C59B48',
@@ -151,6 +159,7 @@ export const DEMO_PRODUCTS: Product[] = [
     fabricNote: '100% Dutch-style cotton wax print · Full cotton lining',
     sizes: ['S', 'M', 'L', 'XL'],
     imageUrl: ankaraDressImg,
+    imagePosition: 'top',
     artworkVariant: 'photo',
     accentTone: '#174030',
     secondaryTone: '#D4A853',
@@ -167,6 +176,7 @@ export const DEMO_PRODUCTS: Product[] = [
     fabricNote: 'Heavyweight stonewashed cotton · 3-piece complete set',
     sizes: ['M', 'L', 'XL', 'XXL'],
     imageUrl: agbadaGoldImg,
+    imagePosition: 'top',
     artworkVariant: 'photo',
     accentTone: '#EDE5D4',
     secondaryTone: '#B88A38',
@@ -214,7 +224,9 @@ export const DEMO_PRODUCTS: Product[] = [
       'Crafted from fluid silk-blend cotton dyed by hand using traditional resist techniques. Designed with airy kimono sleeves, clean boat neckline, and effortless drape for warm Adamawa afternoons.',
     fabricNote: 'Hand-dyed silk-cotton blend · Breathable relaxed cut',
     sizes: ['S/M', 'L/XL'],
-    artworkVariant: 'adire-boubou',
+    imageUrl: adireBoubouImg,
+    imagePosition: 'top',
+    artworkVariant: 'photo',
     accentTone: '#1B4332',
     secondaryTone: '#E8DFCA',
     availability: 'In Stock · Ready Today',
@@ -229,7 +241,8 @@ export const DEMO_PRODUCTS: Product[] = [
       'Built on a contoured leather footbed with durable rubber outsoles and soft suede uppers. Stitched cleanly along the vamp to pair naturally with Senator kaftans or tailored chinos.',
     fabricNote: 'Soft suede upper · Padded leather insole',
     sizes: ['41', '42', '43', '44', '45'],
-    artworkVariant: 'suede-slippers',
+    imageUrl: suedeHalfShoeImg,
+    artworkVariant: 'photo',
     accentTone: '#163829',
     secondaryTone: '#B88A38',
     availability: 'In Stock · All Sizes',
@@ -244,7 +257,8 @@ export const DEMO_PRODUCTS: Product[] = [
       'Intricately needle-embroidered in geometric lattice motifs over crisp cream cotton. Breathable eyelet stitching keeps the crown comfortable throughout outdoor ceremonies.',
     fabricNote: 'Combed cotton canvas · Artisan lattice embroidery',
     sizes: ['21.5"', '22"', '22.5"', '23"'],
-    artworkVariant: 'zanna-cap',
+    imageUrl: zannaBukarCapImg,
+    artworkVariant: 'photo',
     accentTone: '#F4EFE2',
     secondaryTone: '#B88A38',
     availability: 'In Stock · Ready Today',
@@ -259,7 +273,8 @@ export const DEMO_PRODUCTS: Product[] = [
       'Tailored specifically for sunny northern climates using pre-washed breathable linen-cotton. Features concealed horn buttons, crisp side vents, and tailored tapered trousers.',
     fabricNote: 'Washed linen-cotton blend · Cool-wear weave',
     sizes: ['M', 'L', 'XL'],
-    artworkVariant: 'linen-set',
+    imageUrl: creamLinenSetImg,
+    artworkVariant: 'photo',
     accentTone: '#E5DEC9',
     secondaryTone: '#174030',
     availability: 'In Stock · Ready in 48 hrs',
@@ -274,7 +289,8 @@ export const DEMO_PRODUCTS: Product[] = [
       'Made by skilled leatherworkers using thick vegetable-tanned straps and an ergonomic cushioned sole that moulds comfortably to your foot over time.',
     fabricNote: 'Vegetable-tanned cowhide · Non-slip sole',
     sizes: ['39', '40', '41', '42', '43', '44'],
-    artworkVariant: 'leather-sandals',
+    imageUrl: leatherCrossSandalsImg,
+    artworkVariant: 'photo',
     accentTone: '#9C5E30',
     secondaryTone: '#13221B',
     availability: 'In Stock · Ready Today',
@@ -289,7 +305,8 @@ export const DEMO_PRODUCTS: Product[] = [
       'Soft matte silk-twill finish that ties cleanly without slipping. Sized generously for headwraps, shoulder draping over plain gowns, or handbag styling.',
     fabricNote: 'Matte silk-twill finish · Rolled edge hem',
     sizes: ['One Size (180cm × 70cm)'],
-    artworkVariant: 'silk-scarf',
+    imageUrl: silkHeadwrapScarfImg,
+    artworkVariant: 'photo',
     accentTone: '#0F2E22',
     secondaryTone: '#D4A853',
     availability: 'In Stock · Ready Today',
@@ -304,7 +321,8 @@ export const DEMO_PRODUCTS: Product[] = [
       'Hand-shaped solid brass bracelet finished in warm satin polish. Gently adjustable to sit cleanly beneath a kaftan cuff or alongside a classic leather wristwatch.',
     fabricNote: 'Solid brushed brass · Anti-tarnish lacquer',
     sizes: ['Adjustable'],
-    artworkVariant: 'brass-cuff',
+    imageUrl: forgedBrassCuffImg,
+    artworkVariant: 'photo',
     accentTone: '#B88A38',
     secondaryTone: '#0F2E22',
     availability: 'In Stock · Ready Today',

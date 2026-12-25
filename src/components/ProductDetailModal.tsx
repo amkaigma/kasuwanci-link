@@ -72,10 +72,11 @@ export function ProductDetailModal({
 
         <div className="grid grid-cols-1 md:grid-cols-2">
           {/* Left Visual */}
-          <div className="aspect-[4/3] md:aspect-auto md:min-h-[400px] bg-[#EFE9DC]">
+          <div className="aspect-[4/3] md:aspect-auto md:min-h-[420px] bg-[#F6F1E6]">
             <ProductArtwork
               name={product.name}
               imageUrl={product.imageUrl}
+              imagePosition={product.imagePosition}
               variant={product.artworkVariant}
               accentTone={product.accentTone}
               secondaryTone={product.secondaryTone}

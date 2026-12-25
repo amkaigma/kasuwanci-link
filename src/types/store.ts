@@ -27,6 +27,7 @@ export interface Product {
   fabricNote: string;
   sizes: string[];
   imageUrl?: string;
+  imagePosition?: 'center' | 'top';
   artworkVariant: ArtworkVariant;
   accentTone: string;
   secondaryTone: string;
