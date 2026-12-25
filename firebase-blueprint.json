@@ -475,6 +475,26 @@
           "minLength": 2,
           "maxLength": 60
         },
+        "categoryId": {
+          "type": "string",
+          "description": "Structured main product category ID/slug from the marketplace taxonomy.",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "subcategoryId": {
+          "type": "string",
+          "description": "Structured subcategory ID belonging to categoryId.",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "subcategoryName": {
+          "type": "string",
+          "description": "Display label of the selected subcategory.",
+          "minLength": 2,
+          "maxLength": 60
+        },
         "imageUrl": {
           "type": "string",
           "maxLength": 500
@@ -658,12 +678,25 @@
         "categoryId": {
           "type": "string",
           "minLength": 2,
-          "maxLength": 64
+          "maxLength": 64,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "slug": {
+          "type": "string",
+          "description": "URL slug for dedicated /category/:slug navigation.",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9\\-]+$"
         },
         "name": {
           "type": "string",
           "minLength": 2,
           "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "description": "Short public description shown on category pages.",
+          "maxLength": 300
         },
         "scope": {
           "type": "string",
@@ -674,6 +707,10 @@
         },
         "sortOrder": {
           "type": "integer"
+        },
+        "subcategories": {
+          "type": "array",
+          "description": "Structured list of up to 30 subcategories managed by Super Admin."
         },
         "createdAt": {
           "type": "string",
@@ -717,6 +754,143 @@
         }
       },
       "required": ["settingKey", "onboardingMode", "allowRegistration", "updatedBy", "updatedAt"]
+    },
+    "MarketplaceProductIndex": {
+      "title": "MarketplaceProductIndex",
+      "description": "Publicly searchable denormalized product index containing zero private PII; visibility is gated on approved and published parent business.",
+      "type": "object",
+      "properties": {
+        "indexId": {
+          "type": "string",
+          "description": "Composite key businessId_productId.",
+          "minLength": 5,
+          "maxLength": 193,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "businessId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "shopSlug": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "shopName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "shopLocation": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "shopCategory": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "nameLower": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "price": {
+          "type": "number"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "categoryId": {
+          "type": "string",
+          "description": "Structured main product category ID/slug synced from the product document.",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "subcategoryId": {
+          "type": "string",
+          "description": "Structured subcategory ID synced from the product document.",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "subcategoryName": {
+          "type": "string",
+          "description": "Display label of the subcategory synced from the product document.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "sizes": {
+          "type": "array"
+        },
+        "isAvailable": {
+          "type": "boolean"
+        },
+        "isPubliclyVisible": {
+          "type": "boolean",
+          "description": "True if and only if parent business status == approved AND isPublished == true."
+        },
+        "searchKeywords": {
+          "type": "array",
+          "description": "Bounded lowercase keyword tokens (1..40 items) for Firestore array-contains search."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "indexId",
+        "productId",
+        "businessId",
+        "tenantId",
+        "shopSlug",
+        "shopName",
+        "shopLocation",
+        "shopCategory",
+        "name",
+        "nameLower",
+        "price",
+        "category",
+        "isAvailable",
+        "isPubliclyVisible",
+        "searchKeywords",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -759,6 +933,10 @@
     "/platform_settings/{settingKey}": {
       "schema": { "$ref": "#/entities/PlatformSettings" },
       "description": "Global platform configuration."
+    },
+    "/marketplace_products/{indexId}": {
+      "schema": { "$ref": "#/entities/MarketplaceProductIndex" },
+      "description": "Publicly queryable marketplace-wide product search index strictly gated on isPubliclyVisible."
     }
   }
 }

@@ -1,15 +1,20 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
+  type DocumentSnapshot,
   getDoc,
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
+  type QueryConstraint,
   runTransaction,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
@@ -22,6 +27,8 @@ import type {
   BusinessProduct,
   BusinessProfile,
   BusinessStatus,
+  CategorySubcategory,
+  MarketplaceProductIndex,
   OpeningStatus,
   OrderItem,
   OrderStatus,
@@ -33,7 +40,22 @@ import type {
   TenantCustomer,
   UserProfile,
 } from '../types/store';
+import {
+  computeCategoryCounts,
+  mergeCategoriesWithDefaults,
+  slugifyCategorySegment,
+  validateProductCategorySelection,
+  type CategoryCountSummary,
+  type StructuredCategory,
+} from '../utils/categoryTaxonomy';
 import { sanitizeWhatsAppNumber } from '../utils/formatters';
+import {
+  buildProductSearchKeywords,
+  filterAndSortMarketplaceProducts,
+  pickPrimarySearchToken,
+  validatePriceRange,
+  type MarketplaceSearchFilters,
+} from '../utils/marketplaceSearch';
 
 export const PRIMARY_SUPER_ADMIN_EMAIL = 'abdalkaigama@gmail.com';
 export const MAX_ORDER_LINE_ITEMS = 8;
@@ -455,6 +477,42 @@ export async function saveBusinessProfile(
           createdAt: existingBusiness.createdAt || serverTimestamp(),
         });
       }
+      // Synchronize existing marketplace_products docs atomically with business/shop visibility updates
+      try {
+        const productsSnap = await getDocs(
+          query(collection(db, 'businesses', businessId, 'products'), limit(100))
+        );
+        const bizForIndex: BusinessProfile = {
+          ...existingBusiness,
+          name: cleanName,
+          category: input.category.trim().slice(0, 60),
+          location: input.location.trim().slice(0, 100),
+          isPublished: effectivePublished,
+          status: currentStatus,
+        };
+        for (const prodDoc of productsSnap.docs) {
+          const product = prodDoc.data() as BusinessProduct;
+          if (!product.productId || !product.name || !(Number(product.price) > 0)) continue;
+          const indexId = `${businessId}_${product.productId}`;
+          const indexRef = doc(db, 'marketplace_products', indexId);
+          const indexSnap = await getDoc(indexRef).catch(() => null);
+          const exists = Boolean(indexSnap && indexSnap.exists());
+          const indexPayload = buildMarketplaceIndexPayload({
+            business: bizForIndex,
+            product,
+            isPubliclyVisible,
+            isCreate: !exists,
+          });
+          if (exists) {
+            batch.update(indexRef, indexPayload);
+          } else {
+            batch.set(indexRef, indexPayload);
+          }
+        }
+      } catch (indexErr) {
+        console.warn('Could not attach search index updates to business batch:', indexErr);
+      }
+
       await batch.commit();
     } else {
       // Step 1: Create businesses/{businessId} first so rules on shops & memberships can verify ownerId & tenantId
@@ -549,6 +607,9 @@ export interface SaveProductInput {
   description?: string;
   price: number;
   category: string;
+  categoryId?: string;
+  subcategoryId?: string;
+  subcategoryName?: string;
   imageUrl?: string;
   imageStoragePath?: string;
   sizes?: string[];
@@ -572,6 +633,33 @@ export async function saveBusinessProduct(
     throw new Error('Product image storage path does not belong to this business.');
   }
 
+  let resolvedCategoryName = input.category.trim().slice(0, 60);
+  let resolvedCategoryId: string | undefined;
+  let resolvedSubcategoryId: string | undefined;
+  let resolvedSubcategoryName: string | undefined;
+
+  if (input.categoryId !== undefined && input.categoryId.trim().length > 0) {
+    const structured = await fetchStructuredCategories(true);
+    const validation = validateProductCategorySelection(
+      {
+        categoryId: input.categoryId,
+        subcategoryId: input.subcategoryId,
+      },
+      structured
+    );
+    if (!validation.valid || !validation.category) {
+      throw new Error(validation.error || 'Please choose a valid product category.');
+    }
+    resolvedCategoryId = validation.category.categoryId;
+    resolvedCategoryName = validation.canonicalCategoryName || validation.category.name;
+    if (validation.subcategory) {
+      resolvedSubcategoryId = validation.subcategory.id;
+      resolvedSubcategoryName = validation.subcategory.name;
+    }
+  } else if (input.subcategoryId && input.subcategoryId.trim().length > 0) {
+    throw new Error('A subcategory requires selecting a valid main product category.');
+  }
+
   const productId =
     existingProductId || `prod_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const path = `businesses/${businessId}/products/${productId}`;
@@ -585,10 +673,21 @@ export async function saveBusinessProduct(
   const payload: Record<string, unknown> = {
     name: input.name.trim().slice(0, 120),
     price: Number(input.price),
-    category: input.category.trim().slice(0, 60),
+    category: resolvedCategoryName,
     isAvailable: Boolean(input.isAvailable),
     updatedAt: serverTimestamp(),
   };
+
+  if (resolvedCategoryId) {
+    payload.categoryId = resolvedCategoryId;
+  }
+  if (resolvedSubcategoryId && resolvedSubcategoryName) {
+    payload.subcategoryId = resolvedSubcategoryId;
+    payload.subcategoryName = resolvedSubcategoryName;
+  } else if (existingProductId && resolvedCategoryId) {
+    payload.subcategoryId = deleteField();
+    payload.subcategoryName = deleteField();
+  }
 
   if (input.description && input.description.trim().length > 0) {
     payload.description = input.description.trim().slice(0, 800);
@@ -623,6 +722,36 @@ export async function saveBusinessProduct(
         createdAt: serverTimestamp(),
       });
     }
+
+    // Keep public marketplace search index synchronized with this product
+    try {
+      const bizSnap = await getDoc(doc(db, 'businesses', businessId));
+      if (bizSnap.exists()) {
+        const biz = bizSnap.data() as BusinessProfile;
+        await syncSingleProductIndex({
+          business: biz,
+          product: {
+            productId,
+            businessId,
+            tenantId,
+            ownerId: uid,
+            name: String(payload.name),
+            description:
+              typeof input.description === 'string' ? input.description.trim().slice(0, 800) : '',
+            price: Number(payload.price),
+            category: resolvedCategoryName,
+            categoryId: resolvedCategoryId,
+            subcategoryId: resolvedSubcategoryId,
+            subcategoryName: resolvedSubcategoryName,
+            imageUrl: typeof input.imageUrl === 'string' ? input.imageUrl.trim().slice(0, 500) : '',
+            sizes: Array.isArray(payload.sizes) ? (payload.sizes as string[]) : ['Standard'],
+            isAvailable: Boolean(payload.isAvailable),
+          },
+        });
+      }
+    } catch (indexErr) {
+      console.warn('Marketplace search index update failed:', indexErr);
+    }
   } catch (error) {
     handleFirestoreError(
       error,
@@ -640,6 +769,7 @@ export async function deleteBusinessProduct(
   const path = `businesses/${businessId}/products/${productId}`;
   try {
     await deleteDoc(doc(db, 'businesses', businessId, 'products', productId));
+    await deleteDoc(doc(db, 'marketplace_products', `${businessId}_${productId}`)).catch(() => {});
     if (imageStoragePath && isValidBusinessStoragePath(imageStoragePath, businessId)) {
       await deleteBusinessStorageAsset(imageStoragePath, businessId).catch(() => {});
     }
@@ -988,6 +1118,585 @@ export async function fetchMarketplaceProducts(
     .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
 }
 
+export const MARKETPLACE_PAGE_SIZE = 12;
+
+export type MarketplaceSearchCursor =
+  | { kind: 'firestore'; doc: DocumentSnapshot }
+  | { kind: 'index-offset'; offset: number }
+  | { kind: 'shops-offset'; offset: number }
+  | null;
+
+export interface MarketplaceSearchResult {
+  products: Array<MarketplaceProduct & { isPubliclyVisible?: boolean }>;
+  hasMore: boolean;
+  nextCursor: MarketplaceSearchCursor;
+  source: 'index' | 'fallback-index' | 'shops-fallback';
+  indexFallbackUsed: boolean;
+}
+
+interface IndexProductInput {
+  productId: string;
+  businessId: string;
+  tenantId: string;
+  ownerId: string;
+  name: string;
+  description?: string;
+  price: number;
+  category: string;
+  categoryId?: string;
+  subcategoryId?: string;
+  subcategoryName?: string;
+  imageUrl?: string;
+  sizes?: string[];
+  isAvailable: boolean;
+}
+
+function buildMarketplaceIndexPayload(params: {
+  business: BusinessProfile;
+  product: IndexProductInput;
+  isPubliclyVisible: boolean;
+  isCreate: boolean;
+}): Record<string, unknown> {
+  const { business, product, isPubliclyVisible, isCreate } = params;
+  const cleanName = product.name.trim().slice(0, 120);
+  const cleanCategory = product.category.trim().slice(0, 60);
+  const cleanCategoryId = product.categoryId ? slugifyCategorySegment(product.categoryId) : '';
+  const cleanSubcategoryId =
+    cleanCategoryId && product.subcategoryId ? slugifyCategorySegment(product.subcategoryId) : '';
+  const cleanSubcategoryName =
+    cleanSubcategoryId && product.subcategoryName
+      ? product.subcategoryName.trim().slice(0, 60)
+      : '';
+  const cleanShopName = business.name.trim().slice(0, 120);
+  const cleanShopLocation = business.location.trim().slice(0, 100);
+  const cleanShopCategory = business.category.trim().slice(0, 60);
+  const cleanDescription = (product.description || '').trim().slice(0, 800);
+  const cleanImageUrl =
+    product.imageUrl && isSafeMediaUrl(product.imageUrl) ? product.imageUrl.trim().slice(0, 500) : '';
+  const cleanSizes = (product.sizes || [])
+    .map((s) => s.trim().slice(0, 40))
+    .filter((s) => s.length > 0)
+    .slice(0, 10);
+
+  const searchKeywords = buildProductSearchKeywords({
+    name: cleanName,
+    description: cleanDescription,
+    category: cleanCategory,
+    subcategoryName: cleanSubcategoryName,
+    shopName: cleanShopName,
+    shopLocation: cleanShopLocation,
+    shopCategory: cleanShopCategory,
+  });
+
+  const payload: Record<string, unknown> = {
+    indexId: `${business.businessId}_${product.productId}`,
+    productId: product.productId,
+    businessId: business.businessId,
+    tenantId: business.tenantId,
+    shopSlug: business.slug,
+    shopName: cleanShopName,
+    shopLocation: cleanShopLocation,
+    shopCategory: cleanShopCategory,
+    name: cleanName,
+    nameLower: cleanName.toLowerCase().slice(0, 120),
+    price: Number(product.price),
+    category: cleanCategory,
+    isAvailable: Boolean(product.isAvailable),
+    isPubliclyVisible,
+    searchKeywords,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (cleanCategoryId.length >= 3) {
+    payload.categoryId = cleanCategoryId;
+  } else if (!isCreate) {
+    payload.categoryId = deleteField();
+  }
+  if (cleanSubcategoryId.length >= 3) {
+    payload.subcategoryId = cleanSubcategoryId;
+  } else if (!isCreate) {
+    payload.subcategoryId = deleteField();
+  }
+  if (cleanSubcategoryName.length >= 2) {
+    payload.subcategoryName = cleanSubcategoryName;
+  } else if (!isCreate) {
+    payload.subcategoryName = deleteField();
+  }
+
+  if (cleanDescription.length > 0) {
+    payload.description = cleanDescription;
+  } else if (!isCreate) {
+    payload.description = '';
+  }
+
+  if (cleanImageUrl.length > 0) {
+    payload.imageUrl = cleanImageUrl;
+  } else if (!isCreate) {
+    payload.imageUrl = '';
+  }
+
+  payload.sizes = cleanSizes.length > 0 ? cleanSizes : ['Standard'];
+
+  if (isCreate) {
+    payload.createdAt = serverTimestamp();
+  }
+
+  return payload;
+}
+
+function mapIndexDocToMarketplaceProduct(
+  idx: MarketplaceProductIndex
+): MarketplaceProduct & { isPubliclyVisible: boolean } {
+  return {
+    productId: idx.productId,
+    businessId: idx.businessId,
+    tenantId: idx.tenantId,
+    ownerId: '',
+    name: idx.name,
+    description: idx.description,
+    price: idx.price,
+    category: idx.category,
+    categoryId: idx.categoryId,
+    subcategoryId: idx.subcategoryId,
+    subcategoryName: idx.subcategoryName,
+    imageUrl: idx.imageUrl,
+    sizes: idx.sizes,
+    isAvailable: idx.isAvailable,
+    createdAt: idx.createdAt,
+    updatedAt: idx.updatedAt,
+    shopSlug: idx.shopSlug,
+    shopName: idx.shopName,
+    shopLocation: idx.shopLocation,
+    shopCategory: idx.shopCategory,
+    isPubliclyVisible: idx.isPubliclyVisible,
+  };
+}
+
+async function syncSingleProductIndex(params: {
+  business: BusinessProfile;
+  product: IndexProductInput;
+}): Promise<void> {
+  const { business, product } = params;
+  const indexId = `${business.businessId}_${product.productId}`;
+  const indexRef = doc(db, 'marketplace_products', indexId);
+  const isPubliclyVisible = business.status === 'approved' && Boolean(business.isPublished);
+  const existingSnap = await getDoc(indexRef).catch(() => null);
+
+  if (existingSnap && existingSnap.exists()) {
+    await updateDoc(
+      indexRef,
+      buildMarketplaceIndexPayload({
+        business,
+        product,
+        isPubliclyVisible,
+        isCreate: false,
+      })
+    );
+  } else {
+    await setDoc(
+      indexRef,
+      buildMarketplaceIndexPayload({
+        business,
+        product,
+        isPubliclyVisible,
+        isCreate: true,
+      })
+    );
+  }
+}
+
+export async function syncBusinessSearchIndex(
+  businessId: string,
+  knownBusiness?: BusinessProfile
+): Promise<number> {
+  let business = knownBusiness;
+  if (!business) {
+    const bizSnap = await getDoc(doc(db, 'businesses', businessId));
+    if (!bizSnap.exists()) return 0;
+    business = bizSnap.data() as BusinessProfile;
+  }
+
+  const productsSnap = await getDocs(
+    query(collection(db, 'businesses', businessId, 'products'), limit(100))
+  );
+  if (productsSnap.empty) return 0;
+
+  const isPubliclyVisible = business.status === 'approved' && Boolean(business.isPublished);
+  const ops: Array<{ ref: ReturnType<typeof doc>; exists: boolean; data: Record<string, unknown> }> =
+    [];
+
+  for (const prodDoc of productsSnap.docs) {
+    const product = prodDoc.data() as BusinessProduct;
+    if (!product.productId || !product.name || product.price <= 0) continue;
+    const indexId = `${business.businessId}_${product.productId}`;
+    const indexRef = doc(db, 'marketplace_products', indexId);
+    const existingSnap = await getDoc(indexRef).catch(() => null);
+    const exists = Boolean(existingSnap && existingSnap.exists());
+
+    ops.push({
+      ref: indexRef,
+      exists,
+      data: buildMarketplaceIndexPayload({
+        business,
+        product,
+        isPubliclyVisible,
+        isCreate: !exists,
+      }),
+    });
+  }
+
+  const CHUNK_SIZE = 200;
+  for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + CHUNK_SIZE)) {
+      if (op.exists) {
+        batch.update(op.ref, op.data);
+      } else {
+        batch.set(op.ref, op.data);
+      }
+    }
+    await batch.commit();
+  }
+
+  return ops.length;
+}
+
+export async function syncAllPublishedSearchIndexesForAdmin(): Promise<{
+  businessesScanned: number;
+  productsIndexed: number;
+}> {
+  const businesses = await fetchAllBusinessesForAdmin();
+  let productsIndexed = 0;
+  for (const business of businesses) {
+    try {
+      const count = await syncBusinessSearchIndex(business.businessId, business);
+      productsIndexed += count;
+    } catch (err) {
+      console.warn(`Search index sync skipped for ${business.businessId}:`, err);
+    }
+  }
+  return {
+    businessesScanned: businesses.length,
+    productsIndexed,
+  };
+}
+
+export async function fetchStructuredCategories(
+  includeInactive = false
+): Promise<StructuredCategory[]> {
+  let firestoreCats: PlatformCategory[] = [];
+  try {
+    const q = includeInactive
+      ? query(collection(db, 'categories'), limit(100))
+      : query(collection(db, 'categories'), where('isActive', '==', true), limit(100));
+    const snap = await getDocs(q);
+    firestoreCats = snap.docs.map((d) => d.data() as PlatformCategory);
+  } catch {
+    // Fall back to default taxonomy if categories collection is empty or unreachable
+  }
+  const merged = mergeCategoriesWithDefaults(firestoreCats);
+  return includeInactive ? merged : merged.filter((c) => c.isActive);
+}
+
+export async function fetchPublicCategoryCounts(
+  shops: ShopProfile[],
+  categories?: StructuredCategory[]
+): Promise<CategoryCountSummary> {
+  const taxonomy = categories ?? (await fetchStructuredCategories(false));
+  const approvedShops = shops.filter((s) => s.isPubliclyVisible && s.businessId);
+  const approvedSlugs = new Set(approvedShops.map((s) => s.slug || s.businessId));
+
+  let publicItems: Array<{
+    category: string;
+    categoryId?: string;
+    subcategoryId?: string;
+    isPubliclyVisible?: boolean;
+  }> = [];
+
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'marketplace_products'),
+        where('isPubliclyVisible', '==', true),
+        limit(250)
+      )
+    );
+    if (!snap.empty) {
+      publicItems = snap.docs
+        .map((d) => d.data() as MarketplaceProductIndex)
+        .filter((item) => item.isPubliclyVisible && approvedSlugs.has(item.shopSlug));
+    }
+  } catch {
+    // Fallback below
+  }
+
+  if (publicItems.length === 0 && approvedShops.length > 0) {
+    const raw = await fetchMarketplaceProducts(approvedShops, 12);
+    publicItems = raw.map((item) => ({
+      category: item.category,
+      categoryId: item.categoryId,
+      subcategoryId: item.subcategoryId,
+      isPubliclyVisible: true,
+    }));
+  }
+
+  return computeCategoryCounts(publicItems, taxonomy);
+}
+
+export async function fetchPublicProductCategories(shops: ShopProfile[]): Promise<string[]> {
+  const set = new Set<string>();
+  const structured = await fetchStructuredCategories(false);
+  for (const cat of structured) {
+    set.add(cat.name);
+  }
+
+  for (const shop of shops) {
+    if (shop.isPubliclyVisible && shop.category?.trim()) {
+      set.add(shop.category.trim());
+    }
+  }
+
+  return Array.from(set).sort((a, b) => a.localeCompare(b));
+}
+
+function isMissingCompositeIndexError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code: unknown }).code)
+      : '';
+  const message = error instanceof Error ? error.message.toLowerCase() : '';
+  return (
+    code === 'failed-precondition' ||
+    message.includes('requires an index') ||
+    message.includes('composite index')
+  );
+}
+
+export async function searchMarketplaceProducts(params: {
+  filters: MarketplaceSearchFilters;
+  shops: ShopProfile[];
+  categories?: StructuredCategory[];
+  pageSize?: number;
+  cursor?: MarketplaceSearchCursor;
+}): Promise<MarketplaceSearchResult> {
+  const { filters, shops, categories, pageSize = MARKETPLACE_PAGE_SIZE, cursor = null } = params;
+
+  const rangeError = validatePriceRange(filters.minPrice, filters.maxPrice);
+  if (rangeError) {
+    throw new Error(rangeError);
+  }
+
+  const approvedShops = shops.filter((s) => s.isPubliclyVisible && s.businessId);
+  const approvedShopSlugs = new Set(approvedShops.map((s) => s.slug || s.businessId));
+
+  const fallbackToShopsSlice = async (offset: number): Promise<MarketplaceSearchResult> => {
+    const raw = await fetchMarketplaceProducts(approvedShops, 12);
+    const filtered = filterAndSortMarketplaceProducts(raw, filters, approvedShopSlugs, categories);
+    const slice = filtered.slice(offset, offset + pageSize);
+    const nextOffset = offset + slice.length;
+    return {
+      products: slice,
+      hasMore: nextOffset < filtered.length,
+      nextCursor: nextOffset < filtered.length ? { kind: 'shops-offset', offset: nextOffset } : null,
+      source: 'shops-fallback',
+      indexFallbackUsed: true,
+    };
+  };
+
+  const fallbackToIndexSlice = async (offset: number): Promise<MarketplaceSearchResult> => {
+    const fallbackSnap = await getDocs(
+      query(
+        collection(db, 'marketplace_products'),
+        where('isPubliclyVisible', '==', true),
+        limit(120)
+      )
+    );
+    if (fallbackSnap.empty && approvedShops.length > 0) {
+      return fallbackToShopsSlice(offset);
+    }
+    const mapped = fallbackSnap.docs.map((d) =>
+      mapIndexDocToMarketplaceProduct(d.data() as MarketplaceProductIndex)
+    );
+    const filtered = filterAndSortMarketplaceProducts(
+      mapped,
+      filters,
+      approvedShopSlugs,
+      categories
+    );
+    const slice = filtered.slice(offset, offset + pageSize);
+    const nextOffset = offset + slice.length;
+    return {
+      products: slice,
+      hasMore: nextOffset < filtered.length,
+      nextCursor: nextOffset < filtered.length ? { kind: 'index-offset', offset: nextOffset } : null,
+      source: 'fallback-index',
+      indexFallbackUsed: true,
+    };
+  };
+
+  if (cursor?.kind === 'shops-offset') {
+    return fallbackToShopsSlice(cursor.offset);
+  }
+  if (cursor?.kind === 'index-offset') {
+    return fallbackToIndexSlice(cursor.offset);
+  }
+
+  const primaryToken = pickPrimarySearchToken(filters.query);
+  const hasMinPrice = filters.minPrice != null;
+  const hasMaxPrice = filters.maxPrice != null;
+  const hasPriceInequality = hasMinPrice || hasMaxPrice;
+  const hasStructuredCategoryFilter = Boolean(
+    (filters.categoryId && filters.categoryId !== 'All') ||
+      (filters.subcategoryId && filters.subcategoryId !== 'All')
+  );
+
+  // When browsing by structured category/subcategory, use the bounded public index slice
+  // so legacy products (plain category strings without categoryId) are matched seamlessly
+  // via resolveLegacyCategoryMapping() without requiring extra composite Firestore indexes.
+  if (hasStructuredCategoryFilter) {
+    try {
+      return await fallbackToIndexSlice(0);
+    } catch (err) {
+      if (approvedShops.length > 0) {
+        return fallbackToShopsSlice(0);
+      }
+      handleFirestoreError(err, OperationType.LIST, 'marketplace_products');
+    }
+  }
+
+  const constraints: QueryConstraint[] = [where('isPubliclyVisible', '==', true)];
+
+  if (filters.category && filters.category !== 'All') {
+    constraints.push(where('category', '==', filters.category));
+  }
+  if (filters.shopSlug && filters.shopSlug !== 'All') {
+    constraints.push(where('shopSlug', '==', filters.shopSlug));
+  }
+  if (filters.availability === 'in_stock') {
+    constraints.push(where('isAvailable', '==', true));
+  } else if (filters.availability === 'out_of_stock') {
+    constraints.push(where('isAvailable', '==', false));
+  }
+  if (primaryToken) {
+    constraints.push(where('searchKeywords', 'array-contains', primaryToken));
+  }
+  if (hasMinPrice) {
+    constraints.push(where('price', '>=', filters.minPrice));
+  }
+  if (hasMaxPrice) {
+    constraints.push(where('price', '<=', filters.maxPrice));
+  }
+
+  // Firestore requires the first orderBy field to match any range inequality field
+  const canUseRequestedOrder =
+    !hasPriceInequality || filters.sortBy === 'price-asc' || filters.sortBy === 'price-desc';
+
+  if (canUseRequestedOrder) {
+    switch (filters.sortBy) {
+      case 'price-asc':
+        constraints.push(orderBy('price', 'asc'));
+        break;
+      case 'price-desc':
+        constraints.push(orderBy('price', 'desc'));
+        break;
+      case 'name-asc':
+        constraints.push(orderBy('nameLower', 'asc'));
+        break;
+      case 'newest':
+      default:
+        constraints.push(orderBy('createdAt', 'desc'));
+        break;
+    }
+  } else {
+    constraints.push(orderBy('price', 'asc'));
+  }
+
+  const fetchLimit = canUseRequestedOrder ? pageSize + 1 : 60;
+  if (canUseRequestedOrder && cursor?.kind === 'firestore') {
+    constraints.push(startAfter(cursor.doc));
+  }
+  constraints.push(limit(fetchLimit));
+
+  try {
+    const snap = await getDocs(query(collection(db, 'marketplace_products'), ...constraints));
+
+    // Pre-Phase-3.1 approved shops may not have backfilled search index docs yet.
+    const isUnfilteredFirstPage =
+      !cursor &&
+      !filters.query.trim() &&
+      (!filters.category || filters.category === 'All') &&
+      (!filters.shopSlug || filters.shopSlug === 'All') &&
+      filters.availability === 'all' &&
+      !hasPriceInequality;
+
+    if (snap.empty && isUnfilteredFirstPage && approvedShops.length > 0) {
+      return fallbackToShopsSlice(0);
+    }
+
+    // If an array-contains keyword search returned no hits (e.g., partial substring in description/shop
+    // or a pre-prefix index doc), check a bounded public slice for accurate partial substring matching.
+    if (snap.empty && !cursor && primaryToken) {
+      return await fallbackToIndexSlice(0);
+    }
+
+    const rawDocs = snap.docs;
+    if (!canUseRequestedOrder) {
+      const mapped = rawDocs.map((d) =>
+        mapIndexDocToMarketplaceProduct(d.data() as MarketplaceProductIndex)
+      );
+      const filtered = filterAndSortMarketplaceProducts(
+        mapped,
+        filters,
+        approvedShopSlugs,
+        categories
+      );
+      const slice = filtered.slice(0, pageSize);
+      return {
+        products: slice,
+        hasMore: filtered.length > pageSize,
+        nextCursor: filtered.length > pageSize ? { kind: 'index-offset', offset: pageSize } : null,
+        source: 'index',
+        indexFallbackUsed: false,
+      };
+    }
+
+    const hasMoreRaw = rawDocs.length > pageSize;
+    const pageDocs = rawDocs.slice(0, pageSize);
+
+    const mapped = pageDocs.map((d) =>
+      mapIndexDocToMarketplaceProduct(d.data() as MarketplaceProductIndex)
+    );
+    const filtered = filterAndSortMarketplaceProducts(
+      mapped,
+      filters,
+      approvedShopSlugs,
+      categories
+    );
+
+    const lastDoc = pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null;
+    return {
+      products: filtered,
+      hasMore: hasMoreRaw && Boolean(lastDoc),
+      nextCursor: hasMoreRaw && lastDoc ? { kind: 'firestore', doc: lastDoc } : null,
+      source: 'index',
+      indexFallbackUsed: false,
+    };
+  } catch (error) {
+    if (isMissingCompositeIndexError(error)) {
+      try {
+        return await fallbackToIndexSlice(0);
+      } catch (fallbackErr) {
+        if (approvedShops.length > 0) {
+          return fallbackToShopsSlice(0);
+        }
+        handleFirestoreError(fallbackErr, OperationType.LIST, 'marketplace_products');
+      }
+    }
+
+    handleFirestoreError(error, OperationType.LIST, 'marketplace_products');
+  }
+}
+
 export interface CreatePublicOrderInput {
   customerName: string;
   customerPhone: string;
@@ -1200,6 +1909,43 @@ export async function updateBusinessApprovalStatus(params: {
       });
     }
 
+    // Keep public search index visibility synchronized inside the same atomic approval batch
+    try {
+      const productsSnap = await getDocs(
+        query(collection(db, 'businesses', business.businessId, 'products'), limit(100))
+      );
+      for (const prodDoc of productsSnap.docs) {
+        const product = prodDoc.data() as BusinessProduct;
+        if (!product.productId || !product.name || !(Number(product.price) > 0)) continue;
+        const indexId = `${business.businessId}_${product.productId}`;
+        const indexRef = doc(db, 'marketplace_products', indexId);
+        const indexSnap = await getDoc(indexRef).catch(() => null);
+        if (indexSnap && indexSnap.exists()) {
+          // Tier 2 Super Admin update only touches ['isPubliclyVisible', 'updatedAt']
+          batch.update(indexRef, {
+            isPubliclyVisible,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (nextStatus === 'approved') {
+          batch.set(
+            indexRef,
+            buildMarketplaceIndexPayload({
+              business: {
+                ...business,
+                status: nextStatus,
+                isPublished: nextPublished,
+              },
+              product,
+              isPubliclyVisible,
+              isCreate: true,
+            })
+          );
+        }
+      }
+    } catch (indexErr) {
+      console.warn('Could not sync marketplace_products during status update:', indexErr);
+    }
+
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -1223,41 +1969,83 @@ export async function fetchPlatformCategories(includeInactive = false): Promise<
 
 export async function savePlatformCategory(input: {
   name: string;
+  slug?: string;
+  description?: string;
   scope: 'business' | 'product';
   isActive: boolean;
   sortOrder: number;
+  subcategories?: CategorySubcategory[];
   existingId?: string;
 }): Promise<void> {
-  const categoryId = input.existingId || slugifyBusinessName(input.name);
+  const categoryId = input.existingId || slugifyCategorySegment(input.slug || input.name);
   if (categoryId.length < 3) {
     throw new Error('Category name must produce a valid slug of at least 3 characters.');
   }
+  const cleanSlug = slugifyCategorySegment(input.slug || categoryId);
+  const cleanDescription = (input.description ?? '').trim().slice(0, 300);
+  const cleanSubcategories = Array.isArray(input.subcategories)
+    ? input.subcategories
+        .slice(0, 30)
+        .map((sub, idx) => ({
+          id: slugifyCategorySegment(sub.id || sub.name),
+          name: sub.name.trim().slice(0, 60),
+          ...(sub.description?.trim() ? { description: sub.description.trim().slice(0, 200) } : {}),
+          isActive: Boolean(sub.isActive),
+          sortOrder: Math.max(0, Math.min(1000, Math.round(sub.sortOrder ?? (idx + 1) * 10))),
+        }))
+        .filter((sub) => sub.id.length >= 2 && sub.name.length >= 2)
+    : undefined;
+
   const path = `categories/${categoryId}`;
   const ref = doc(db, 'categories', categoryId);
 
   try {
+    const basePayload: Record<string, unknown> = {
+      name: input.name.trim().slice(0, 60),
+      slug: cleanSlug,
+      description: cleanDescription,
+      scope: input.scope,
+      isActive: Boolean(input.isActive),
+      sortOrder: Math.max(0, Math.min(1000, Math.round(input.sortOrder))),
+      updatedAt: serverTimestamp(),
+    };
+    if (cleanSubcategories !== undefined) {
+      basePayload.subcategories = cleanSubcategories;
+    }
+
     if (input.existingId) {
-      await updateDoc(ref, {
-        name: input.name.trim().slice(0, 60),
-        scope: input.scope,
-        isActive: Boolean(input.isActive),
-        sortOrder: Math.max(0, Math.min(1000, Math.round(input.sortOrder))),
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(ref, basePayload);
     } else {
       await setDoc(ref, {
+        ...basePayload,
         categoryId,
-        name: input.name.trim().slice(0, 60),
-        scope: input.scope,
-        isActive: Boolean(input.isActive),
-        sortOrder: Math.max(0, Math.min(1000, Math.round(input.sortOrder))),
         createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
     }
   } catch (error) {
     handleFirestoreError(error, input.existingId ? OperationType.UPDATE : OperationType.CREATE, path);
   }
+}
+
+export async function seedDefaultProductCategories(): Promise<number> {
+  const existing = await fetchPlatformCategories(true);
+  const existingIds = new Set(existing.map((c) => c.categoryId));
+  const defaults = mergeCategoriesWithDefaults([]);
+  let created = 0;
+  for (const def of defaults) {
+    if (existingIds.has(def.categoryId)) continue;
+    await savePlatformCategory({
+      name: def.name,
+      slug: def.slug,
+      description: def.description,
+      scope: 'product',
+      isActive: true,
+      sortOrder: def.sortOrder,
+      subcategories: def.subcategories,
+    });
+    created += 1;
+  }
+  return created;
 }
 
 export async function deletePlatformCategory(categoryId: string): Promise<void> {

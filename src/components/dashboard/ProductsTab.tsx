@@ -13,10 +13,19 @@ import {
 import {
   deleteBusinessProduct,
   deleteBusinessStorageAsset,
+  fetchStructuredCategories,
   saveBusinessProduct,
   uploadBusinessImageFile,
 } from '../../services/platformService';
 import type { BusinessProduct } from '../../types/store';
+import {
+  findProductsRequiringCategoryReview,
+  getActiveSubcategories,
+  getDefaultStructuredCategories,
+  resolveLegacyCategoryMapping,
+  validateProductCategorySelection,
+  type StructuredCategory,
+} from '../../utils/categoryTaxonomy';
 import { formatNaira } from '../../utils/formatters';
 
 interface ProductsTabProps {
@@ -68,11 +77,28 @@ export function ProductsTab({ uid, businessId, tenantId, products }: ProductsTab
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
+  // Structured Marketplace Categories (global read-only for business owners)
+  const [structuredCategories, setStructuredCategories] = useState<StructuredCategory[]>(() =>
+    getDefaultStructuredCategories()
+  );
+
+  useEffect(() => {
+    let active = true;
+    void fetchStructuredCategories(false).then((list) => {
+      if (active && list.length > 0) setStructuredCategories(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Modal Form State
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [price, setPrice] = useState('');
-  const [category, setCategory] = useState('');
+  const [categoryId, setCategoryId] = useState('');
+  const [subcategoryId, setSubcategoryId] = useState('');
+  const [legacyCategoryNote, setLegacyCategoryNote] = useState<string | null>(null);
   const [sizesText, setSizesText] = useState('Standard');
   const [imageUrl, setImageUrl] = useState('');
   const [imageStoragePath, setImageStoragePath] = useState('');
@@ -81,7 +107,22 @@ export function ProductsTab({ uid, businessId, tenantId, products }: ProductsTab
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
 
-  const categories = useMemo(() => {
+  const selectedCategoryObj = useMemo(
+    () => structuredCategories.find((c) => c.categoryId === categoryId),
+    [structuredCategories, categoryId]
+  );
+
+  const availableSubcategories = useMemo(
+    () => getActiveSubcategories(selectedCategoryObj),
+    [selectedCategoryObj]
+  );
+
+  const legacyReviewItems = useMemo(
+    () => findProductsRequiringCategoryReview(products, structuredCategories),
+    [products, structuredCategories]
+  );
+
+  const filterCategories = useMemo(() => {
     const set = new Set<string>();
     products.forEach((p) => {
       if (p.category) set.add(p.category);
@@ -97,6 +138,7 @@ export function ProductsTab({ uid, businessId, tenantId, products }: ProductsTab
         !q ||
         p.name.toLowerCase().includes(q) ||
         p.category.toLowerCase().includes(q) ||
+        (p.subcategoryName ?? '').toLowerCase().includes(q) ||
         (p.description ?? '').toLowerCase().includes(q);
       return catMatch && searchMatch;
     });
@@ -107,7 +149,9 @@ export function ProductsTab({ uid, businessId, tenantId, products }: ProductsTab
     setName('');
     setDescription('');
     setPrice('');
-    setCategory(categories.find((c) => c !== 'All') || 'Featured');
+    setCategoryId(structuredCategories[0]?.categoryId || '');
+    setSubcategoryId('');
+    setLegacyCategoryNote(null);
     setSizesText('Standard');
     setImageUrl('');
     setImageStoragePath('');
@@ -121,7 +165,31 @@ export function ProductsTab({ uid, businessId, tenantId, products }: ProductsTab
     setName(product.name);
     setDescription(product.description ?? '');
     setPrice(String(product.price));
-    setCategory(product.category);
+
+    if (
+      product.categoryId &&
+      structuredCategories.some((c) => c.categoryId === product.categoryId)
+    ) {
+      setCategoryId(product.categoryId);
+      setSubcategoryId(product.subcategoryId || '');
+      setLegacyCategoryNote(null);
+    } else {
+      const mapped = resolveLegacyCategoryMapping(product.category, structuredCategories);
+      setCategoryId(mapped.categoryId || '');
+      setSubcategoryId(mapped.subcategoryId || '');
+      if (mapped.matched) {
+        setLegacyCategoryNote(
+          `Legacy label "${mapped.originalCategory}" matched "${mapped.categoryName}${
+            mapped.subcategoryName ? ` › ${mapped.subcategoryName}` : ''
+          }". Save to update this product cleanly.`
+        );
+      } else {
+        setLegacyCategoryNote(
+          `Legacy label "${product.category}" is preserved until you select a standard marketplace category below.`
+        );
+      }
+    }
+
     setSizesText((product.sizes && product.sizes.length > 0 ? product.sizes : ['Standard']).join(', '));
     setImageUrl(product.imageUrl ?? '');
     setImageStoragePath(product.imageStoragePath ?? '');
@@ -158,7 +226,6 @@ export function ProductsTab({ uid, businessId, tenantId, products }: ProductsTab
 
     const cleanName = name.trim();
     const numericPrice = Number(price);
-    const cleanCat = category.trim();
 
     if (cleanName.length < 2) {
       setFormError('Product name must be at least 2 characters.');
@@ -168,8 +235,13 @@ export function ProductsTab({ uid, businessId, tenantId, products }: ProductsTab
       setFormError('Please enter a valid price in Naira greater than 0.');
       return;
     }
-    if (cleanCat.length < 2) {
-      setFormError('Please enter a product category.');
+
+    const categoryCheck = validateProductCategorySelection(
+      { categoryId, subcategoryId: subcategoryId || undefined },
+      structuredCategories
+    );
+    if (!categoryCheck.valid || !categoryCheck.category) {
+      setFormError(categoryCheck.error || 'Please choose a valid marketplace category.');
       return;
     }
 
@@ -189,7 +261,10 @@ export function ProductsTab({ uid, businessId, tenantId, products }: ProductsTab
           name: cleanName,
           description,
           price: numericPrice,
-          category: cleanCat,
+          category: categoryCheck.canonicalCategoryName || categoryCheck.category.name,
+          categoryId: categoryCheck.category.categoryId,
+          subcategoryId: categoryCheck.subcategory?.id,
+          subcategoryName: categoryCheck.subcategory?.name,
           imageUrl,
           imageStoragePath,
           sizes: sizes.length > 0 ? sizes : ['Standard'],
@@ -222,6 +297,9 @@ export function ProductsTab({ uid, businessId, tenantId, products }: ProductsTab
           description: product.description,
           price: product.price,
           category: product.category,
+          categoryId: product.categoryId,
+          subcategoryId: product.subcategoryId,
+          subcategoryName: product.subcategoryName,
           imageUrl: product.imageUrl,
           imageStoragePath: product.imageStoragePath,
           sizes: product.sizes,
@@ -276,10 +354,41 @@ export function ProductsTab({ uid, businessId, tenantId, products }: ProductsTab
         </div>
       )}
 
+      {legacyReviewItems.length > 0 && (
+        <div
+          role="status"
+          className="p-4 rounded-xl bg-[#FEF8EC] border border-[#C59B48]/40 text-xs sm:text-sm text-[#5C4110] space-y-1"
+        >
+          <p className="font-semibold">
+            {legacyReviewItems.length}{' '}
+            {legacyReviewItems.length === 1 ? 'product uses' : 'products use'} an older category
+            label and can be updated to the new structured taxonomy.
+          </p>
+          <p className="text-xs text-[#6B501C]">
+            Original labels remain preserved and visible. Click <strong>Edit</strong> on any
+            affected product to assign its official main category and subcategory.
+            {legacyReviewItems.some((item) => item.mapping.needsReview) && (
+              <>
+                {' '}
+                Needs manual selection:{' '}
+                <span className="font-medium">
+                  {legacyReviewItems
+                    .filter((item) => item.mapping.needsReview)
+                    .map((item) => `${item.product.name} ("${item.product.category}")`)
+                    .slice(0, 3)
+                    .join(', ')}
+                </span>
+                .
+              </>
+            )}
+          </p>
+        </div>
+      )}
+
       {/* Filters & Search */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-[#EDE6D6]">
-          {categories.map((cat) => (
+          {filterCategories.map((cat) => (
             <button
               key={cat}
               type="button"
@@ -346,7 +455,10 @@ export function ProductsTab({ uid, businessId, tenantId, products }: ProductsTab
 
                 <div className="p-5">
                   <div className="flex items-center justify-between gap-2 text-xs text-[#6B7A72]">
-                    <span>{product.category}</span>
+                    <span className="truncate">
+                      {product.category}
+                      {product.subcategoryName ? ` · ${product.subcategoryName}` : ''}
+                    </span>
                     <button
                       type="button"
                       onClick={() => void handleToggleAvailability(product)}
@@ -540,26 +652,57 @@ export function ProductsTab({ uid, businessId, tenantId, products }: ProductsTab
 
                 <div>
                   <label htmlFor="prod-cat" className="block text-xs font-semibold text-[#0F2E22] mb-1">
-                    Category *
+                    Main Category *
                   </label>
-                  <input
+                  <select
                     id="prod-cat"
-                    type="text"
                     required
-                    list="owner-categories-list"
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    placeholder="e.g. Menswear, Skincare, Meals"
+                    value={categoryId}
+                    onChange={(e) => {
+                      setCategoryId(e.target.value);
+                      setSubcategoryId('');
+                    }}
                     className="w-full min-h-11 px-3.5 py-2.5 text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20 text-[#13221B]"
-                  />
-                  <datalist id="owner-categories-list">
-                    {categories
-                      .filter((c) => c !== 'All')
-                      .map((c) => (
-                        <option key={c} value={c} />
-                      ))}
-                  </datalist>
+                  >
+                    <option value="">Select a category...</option>
+                    {structuredCategories.map((cat) => (
+                      <option key={cat.categoryId} value={cat.categoryId}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor="prod-subcat" className="block text-xs font-semibold text-[#0F2E22] mb-1">
+                  Subcategory (Optional)
+                </label>
+                <select
+                  id="prod-subcat"
+                  value={subcategoryId}
+                  onChange={(e) => setSubcategoryId(e.target.value)}
+                  disabled={!categoryId || availableSubcategories.length === 0}
+                  className="w-full min-h-11 px-3.5 py-2.5 text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20 text-[#13221B] disabled:opacity-60"
+                >
+                  <option value="">
+                    {categoryId ? 'General / All items in this category' : 'Choose a main category first'}
+                  </option>
+                  {availableSubcategories.map((sub) => (
+                    <option key={sub.id} value={sub.id}>
+                      {sub.name}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[11px] text-[#6B7A72]">
+                  Categories are managed centrally by Kasuwanci Link to keep marketplace browsing
+                  consistent for customers.
+                </p>
+                {legacyCategoryNote && (
+                  <p className="mt-1.5 text-[11px] font-medium text-[#8A631D]">
+                    {legacyCategoryNote}
+                  </p>
+                )}
               </div>
 
               <div>

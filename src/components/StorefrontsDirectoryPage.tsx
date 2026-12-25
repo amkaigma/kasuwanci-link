@@ -10,41 +10,62 @@ import {
   Store,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import {
-  fetchMarketplaceProducts,
-  fetchPublishedShops,
-  type MarketplaceProduct,
-} from '../services/platformService';
+import { fetchPublishedShops } from '../services/platformService';
 import type { ShopProfile } from '../types/store';
-import { formatNaira } from '../utils/formatters';
 import { BrandMark } from './BrandMark';
+import { MarketplaceSearchPanel } from './MarketplaceSearchPanel';
 import {
   OpeningStatusInline,
   StorefrontCoverImage,
   StorefrontLogo,
-  StorefrontProductImage,
 } from './StorefrontShared';
 
 interface StorefrontsDirectoryPageProps {
   onOpenStorefront: (slug: string) => void;
   onNavigateHome: () => void;
   onNavigatePortal: () => void;
+  initialTab?: 'shops' | 'products';
+  initialQuery?: string;
 }
 
 export function StorefrontsDirectoryPage({
   onOpenStorefront,
   onNavigateHome,
   onNavigatePortal,
+  initialTab = 'shops',
+  initialQuery = '',
 }: StorefrontsDirectoryPageProps) {
   const { user } = useAuth();
   const [businesses, setBusinesses] = useState<ShopProfile[]>([]);
-  const [products, setProducts] = useState<MarketplaceProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
-  const [activeTab, setActiveTab] = useState<'shops' | 'products'>('shops');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [activeTab, setActiveTab] = useState<'shops' | 'products'>(initialTab);
+  const [searchQuery, setSearchQuery] = useState(initialTab === 'shops' ? initialQuery : '');
+  const [productQuery, setProductQuery] = useState(initialTab === 'products' ? initialQuery : '');
+  const [productCountLabel, setProductCountLabel] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+    if (initialTab === 'products') {
+      setProductQuery(initialQuery);
+    } else if (initialQuery) {
+      setSearchQuery(initialQuery);
+    }
+  }, [initialTab, initialQuery]);
+
+  const syncUrlParams = useCallback((tab: 'shops' | 'products', q: string) => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams();
+    if (tab === 'products') params.set('tab', 'products');
+    if (q.trim()) params.set('q', q.trim());
+    const qs = params.toString();
+    const nextUrl = qs ? `/shops?${qs}` : '/shops';
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, []);
 
   const loadShops = useCallback(async () => {
     setLoading(true);
@@ -52,12 +73,6 @@ export function StorefrontsDirectoryPage({
     try {
       const list = await fetchPublishedShops();
       setBusinesses(list);
-      if (list.length > 0) {
-        const available = await fetchMarketplaceProducts(list, 6);
-        setProducts(available);
-      } else {
-        setProducts([]);
-      }
     } catch (error) {
       setErrorMessage(
         error instanceof Error ? error.message : 'Unable to load published storefronts.'
@@ -72,13 +87,9 @@ export function StorefrontsDirectoryPage({
   }, [loadShops]);
 
   const categories = useMemo(() => {
-    const source =
-      activeTab === 'shops'
-        ? businesses.map((b) => b.category)
-        : products.map((p) => p.category);
-    const unique = Array.from(new Set(source.filter(Boolean))).sort();
+    const unique = Array.from(new Set(businesses.map((b) => b.category).filter(Boolean))).sort();
     return ['All', ...unique];
-  }, [activeTab, businesses, products]);
+  }, [businesses]);
 
   useEffect(() => {
     if (!categories.includes(selectedCategory)) {
@@ -100,19 +111,24 @@ export function StorefrontsDirectoryPage({
     });
   }, [businesses, searchQuery, selectedCategory]);
 
-  const filteredProducts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return products.filter((p) => {
-      const matchesCat = selectedCategory === 'All' || p.category === selectedCategory;
-      const matchesQuery =
-        q.length === 0 ||
-        p.name.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q) ||
-        p.shopName.toLowerCase().includes(q) ||
-        p.shopLocation.toLowerCase().includes(q);
-      return matchesCat && matchesQuery;
-    });
-  }, [products, searchQuery, selectedCategory]);
+  const handleProductCountChange = useCallback((count: number, hasMore: boolean) => {
+    setProductCountLabel(`${count}${hasMore ? '+' : ''}`);
+  }, []);
+
+  const handleProductQueryChange = useCallback(
+    (nextQuery: string) => {
+      setProductQuery(nextQuery);
+      if (activeTab === 'products') {
+        syncUrlParams('products', nextQuery);
+      }
+    },
+    [activeTab, syncUrlParams]
+  );
+
+  const handleSwitchTab = (tab: 'shops' | 'products') => {
+    setActiveTab(tab);
+    syncUrlParams(tab, tab === 'products' ? productQuery : searchQuery);
+  };
 
   const handleShareShop = async (shop: ShopProfile) => {
     const slug = shop.slug || shop.businessId;
@@ -139,7 +155,7 @@ export function StorefrontsDirectoryPage({
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF7F0] text-[#13221B] flex flex-col">
+    <div className="min-h-screen bg-[#FAF7F0] text-[#13221B] flex flex-col overflow-x-clip">
       {/* 3-Zone Top Bar */}
       <header className="sticky top-0 z-40 bg-[#FAF7F0]/95 backdrop-blur-sm border-b border-[#0F2E22]/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
@@ -182,11 +198,14 @@ export function StorefrontsDirectoryPage({
               Kasuwanci Link Marketplace
             </p>
             <h1 className="mt-2 font-display text-3xl sm:text-4xl font-semibold text-[#0F2E22] leading-tight [text-wrap:balance]">
-              Browse Local Business Storefronts
+              {activeTab === 'products'
+                ? 'Search Products Across Approved Shops'
+                : 'Browse Local Business Storefronts'}
             </h1>
             <p className="mt-2.5 text-sm sm:text-base text-[#475950] leading-relaxed">
-              Discover approved independent businesses across Yola, Adamawa State, and Nigeria.
-              Browse catalogues in Naira and order directly on WhatsApp.
+              {activeTab === 'products'
+                ? 'Filter verified listings by category, price range, shop, and availability. Select any product to shop directly with the seller on WhatsApp.'
+                : 'Discover approved independent businesses across Yola, Adamawa State, and Nigeria. Browse catalogues in Naira and order directly on WhatsApp.'}
             </p>
           </div>
 
@@ -200,8 +219,8 @@ export function StorefrontsDirectoryPage({
           </button>
         </div>
 
-        {/* View Toggle, Search & Category Filters */}
-        <div className="flex flex-col gap-4 pb-2">
+        {/* View Toggle & Shop Controls */}
+        <div className="flex flex-col gap-4 pb-1">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div
               className="inline-flex self-start p-1 rounded-xl bg-[#EDE6D6]"
@@ -212,7 +231,7 @@ export function StorefrontsDirectoryPage({
                 type="button"
                 role="tab"
                 aria-selected={activeTab === 'shops'}
-                onClick={() => setActiveTab('shops')}
+                onClick={() => handleSwitchTab('shops')}
                 className={`min-h-10 px-4 py-1.5 text-xs sm:text-sm font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                   activeTab === 'shops'
                     ? 'bg-[#0F2E22] text-[#FAF7F0]'
@@ -225,35 +244,36 @@ export function StorefrontsDirectoryPage({
                 type="button"
                 role="tab"
                 aria-selected={activeTab === 'products'}
-                onClick={() => setActiveTab('products')}
+                onClick={() => handleSwitchTab('products')}
                 className={`min-h-10 px-4 py-1.5 text-xs sm:text-sm font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                   activeTab === 'products'
                     ? 'bg-[#0F2E22] text-[#FAF7F0]'
                     : 'text-[#354B41] hover:text-[#0F2E22]'
                 }`}
               >
-                Available Products ({products.length})
+                {productCountLabel ? `Search Products (${productCountLabel})` : 'Search Products'}
               </button>
             </div>
 
-            <div className="relative w-full md:max-w-sm">
-              <Search className="w-4 h-4 text-[#5E6E66] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={
-                  activeTab === 'shops'
-                    ? 'Search shops by name, city, or category...'
-                    : 'Search products by name or shop...'
-                }
-                aria-label="Search marketplace directory"
-                className="w-full min-h-11 pl-10 pr-4 py-2 text-sm rounded-lg bg-white border border-[#0F2E22]/15 text-[#13221B] placeholder:text-[#6B7A72] focus:outline-none focus:border-[#0F2E22]"
-              />
-            </div>
+            {activeTab === 'shops' && (
+              <div className="relative w-full md:max-w-sm">
+                <Search className="w-4 h-4 text-[#5E6E66] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    syncUrlParams('shops', e.target.value);
+                  }}
+                  placeholder="Search shops by name, city, or category..."
+                  aria-label="Search marketplace shops"
+                  className="w-full min-h-11 pl-10 pr-4 py-2 text-sm rounded-lg bg-white border border-[#0F2E22]/15 text-[#13221B] placeholder:text-[#6B7A72] focus:outline-none focus:border-[#0F2E22]"
+                />
+              </div>
+            )}
           </div>
 
-          {categories.length > 1 && (
+          {activeTab === 'shops' && categories.length > 1 && (
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
               {categories.map((cat) => {
                 const active = selectedCategory === cat;
@@ -412,73 +432,15 @@ export function StorefrontsDirectoryPage({
               })}
             </div>
           )
-        ) : filteredProducts.length === 0 ? (
-          <div className="p-12 rounded-2xl bg-white border border-[#0F2E22]/12 text-center space-y-3">
-            <Store className="w-10 h-10 text-[#8A631D] mx-auto opacity-80" />
-            <h2 className="font-display text-2xl font-semibold text-[#0F2E22]">
-              {products.length === 0 ? 'No Products Published Yet' : 'No Matching Products'}
-            </h2>
-            <p className="text-sm text-[#475950] max-w-md mx-auto">
-              {products.length === 0
-                ? 'Approved businesses have not added available products yet.'
-                : 'Try another keyword or clear your category filter.'}
-            </p>
-          </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-            {filteredProducts.map((product) => (
-              <article
-                key={`${product.businessId}_${product.productId}`}
-                className="group rounded-xl bg-white border border-[#0F2E22]/12 hover:border-[#0F2E22]/35 transition-colors overflow-hidden flex flex-col justify-between"
-              >
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => onOpenStorefront(product.shopSlug)}
-                    className="block w-full aspect-[4/3] bg-[#EFE9DC] overflow-hidden cursor-pointer"
-                  >
-                    <StorefrontProductImage
-                      src={product.imageUrl}
-                      alt={product.name}
-                      category={product.category}
-                      hoverZoom
-                    />
-                  </button>
-
-                  <div className="p-4 space-y-1.5">
-                    <p className="text-xs text-[#6B7A72] truncate">
-                      <span className="font-semibold text-[#8A631D]">{product.shopName}</span>
-                      {' · '}
-                      {product.category}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => onOpenStorefront(product.shopSlug)}
-                      className="text-left block w-full cursor-pointer"
-                    >
-                      <h2 className="font-display text-lg font-semibold text-[#0F2E22] group-hover:text-[#8A631D] transition-colors leading-snug line-clamp-2">
-                        {product.name}
-                      </h2>
-                    </button>
-                    <p className="text-xs text-[#5E6E66] truncate">{product.shopLocation}</p>
-                  </div>
-                </div>
-
-                <div className="px-4 pb-4 pt-2 flex items-center justify-between gap-2">
-                  <span className="font-mono-num text-base font-semibold text-[#0F2E22]">
-                    {formatNaira(product.price)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onOpenStorefront(product.shopSlug)}
-                    className="min-h-9 px-3 py-1.5 text-xs font-semibold text-[#FAF7F0] bg-[#0F2E22] hover:bg-[#174030] rounded-lg cursor-pointer whitespace-nowrap"
-                  >
-                    Shop Item
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
+          <MarketplaceSearchPanel
+            shops={businesses}
+            initialQuery={productQuery}
+            onQueryChange={handleProductQueryChange}
+            onOpenStorefront={onOpenStorefront}
+            onBrowseAllShops={() => handleSwitchTab('shops')}
+            onProductCountChange={handleProductCountChange}
+          />
         )}
       </main>
     </div>

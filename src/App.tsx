@@ -3,6 +3,8 @@ import { ShoppingBag, X } from 'lucide-react';
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { AuthPages } from './components/AuthPages';
 import { CartDrawer } from './components/CartDrawer';
+import { CategoriesPage } from './components/CategoriesPage';
+import { CategoryShowcaseSection } from './components/CategoryShowcaseSection';
 import { ContactSection, type PreselectedServiceState } from './components/ContactSection';
 import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { DemoShopSection } from './components/DemoShopSection';
@@ -34,6 +36,8 @@ type RouteMatch =
   | { view: 'dashboard' }
   | { view: 'admin' }
   | { view: 'shops' }
+  | { view: 'categories' }
+  | { view: 'category'; slug: string }
   | { view: 'storefront'; slug: string };
 
 function parsePathname(pathname: string): RouteMatch {
@@ -43,6 +47,13 @@ function parsePathname(pathname: string): RouteMatch {
   if (clean === '/dashboard') return { view: 'dashboard' };
   if (clean === '/admin') return { view: 'admin' };
   if (clean === '/shops') return { view: 'shops' };
+  if (clean === '/categories') return { view: 'categories' };
+  if (clean.startsWith('/category/')) {
+    const slug = decodeURIComponent(clean.slice('/category/'.length)).trim();
+    if (slug && !slug.includes('/')) {
+      return { view: 'category', slug };
+    }
+  }
   if (clean.startsWith('/shop/')) {
     const slug = decodeURIComponent(clean.slice('/shop/'.length)).trim();
     if (slug && !slug.includes('/')) {
@@ -56,6 +67,9 @@ export default function App() {
   const { authReady, user } = useAuth();
   const [pathname, setPathname] = useState<string>(() =>
     typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
+  const [locationSearch, setLocationSearch] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.search : ''
   );
 
   const [cartItems, setCartItems] = useState<CartItem[]>(() =>
@@ -72,6 +86,7 @@ export default function App() {
   useEffect(() => {
     const handlePopState = () => {
       setPathname(window.location.pathname);
+      setLocationSearch(window.location.search);
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -79,9 +94,14 @@ export default function App() {
 
   const navigateRoute = useCallback((nextPath: string) => {
     const normalized = nextPath.startsWith('/') ? nextPath : `/${nextPath}`;
-    if (window.location.pathname !== normalized) {
+    const qIdx = normalized.indexOf('?');
+    const nextPathname = qIdx >= 0 ? normalized.slice(0, qIdx) : normalized;
+    const nextSearch = qIdx >= 0 ? normalized.slice(qIdx) : '';
+    const currentFull = `${window.location.pathname}${window.location.search}`;
+    if (currentFull !== normalized) {
       window.history.pushState({}, '', normalized);
-      setPathname(normalized);
+      setPathname(nextPathname);
+      setLocationSearch(nextSearch);
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, []);
@@ -236,11 +256,61 @@ export default function App() {
   }
 
   if (route.view === 'shops') {
+    const params = new URLSearchParams(locationSearch);
+    const initialTab = params.get('tab') === 'products' ? 'products' : 'shops';
+    const initialQuery = params.get('q') || '';
     return (
       <StorefrontsDirectoryPage
+        initialTab={initialTab}
+        initialQuery={initialQuery}
         onOpenStorefront={(slug) => navigateRoute(`/shop/${encodeURIComponent(slug)}`)}
         onNavigateHome={() => navigateRoute('/')}
         onNavigatePortal={() => navigateRoute(user ? '/dashboard' : '/register')}
+      />
+    );
+  }
+
+  if (route.view === 'categories' || route.view === 'category') {
+    const params = new URLSearchParams(locationSearch);
+    const initialSubcategoryId = params.get('sub') || 'All';
+    const initialQuery = params.get('q') || '';
+    const activeSlug = route.view === 'category' ? route.slug : undefined;
+
+    return (
+      <CategoriesPage
+        activeSlug={activeSlug}
+        initialSubcategoryId={initialSubcategoryId}
+        initialQuery={initialQuery}
+        onNavigateHome={() => navigateRoute('/')}
+        onNavigateCategories={() => navigateRoute('/categories')}
+        onOpenCategory={(slug, subId) =>
+          navigateRoute(
+            subId
+              ? `/category/${encodeURIComponent(slug)}?sub=${encodeURIComponent(subId)}`
+              : `/category/${encodeURIComponent(slug)}`
+          )
+        }
+        onOpenShops={() => navigateRoute('/shops')}
+        onOpenStorefront={(slug) => navigateRoute(`/shop/${encodeURIComponent(slug)}`)}
+        onNavigatePortal={() => navigateRoute(user ? '/dashboard' : '/register')}
+        onSyncRouteParams={(updates) => {
+          if (typeof window === 'undefined' || !activeSlug) return;
+          const next = new URLSearchParams(window.location.search);
+          if (updates.q !== undefined) {
+            if (updates.q) next.set('q', updates.q);
+            else next.delete('q');
+          }
+          if (updates.sub !== undefined) {
+            if (updates.sub) next.set('sub', updates.sub);
+            else next.delete('sub');
+          }
+          const qs = next.toString();
+          const target = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+          if (`${window.location.pathname}${window.location.search}` !== target) {
+            window.history.replaceState({}, '', target);
+            setLocationSearch(qs ? `?${qs}` : '');
+          }
+        }}
       />
     );
   }
@@ -268,9 +338,17 @@ export default function App() {
           onOpenPortal={() => navigateRoute(user ? '/dashboard' : '/register')}
         />
 
+        <CategoryShowcaseSection
+          onOpenCategory={(slug) => navigateRoute(`/category/${encodeURIComponent(slug)}`)}
+          onViewAllCategories={() => navigateRoute('/categories')}
+        />
+
         <MarketplaceSection
           onOpenStorefront={(slug) => navigateRoute(`/shop/${encodeURIComponent(slug)}`)}
           onBrowseAllShops={() => navigateRoute('/shops')}
+          onSearchMarketplace={(q) =>
+            navigateRoute(q ? `/shops?tab=products&q=${encodeURIComponent(q)}` : '/shops?tab=products')
+          }
           onOpenPortal={() => navigateRoute(user ? '/dashboard' : '/register')}
           onExploreDemo={() => navigateToSection('demo-shop')}
         />

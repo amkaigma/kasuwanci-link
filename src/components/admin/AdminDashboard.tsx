@@ -5,6 +5,7 @@ import {
   Ban,
   CheckCircle2,
   Clock,
+  Database,
   ExternalLink,
   FolderTree,
   Loader2,
@@ -29,13 +30,20 @@ import {
   fetchPlatformSettings,
   savePlatformCategory,
   savePlatformSettings,
+  seedDefaultProductCategories,
+  syncAllPublishedSearchIndexesForAdmin,
   updateBusinessApprovalStatus,
 } from '../../services/platformService';
 import type {
   BusinessProfile,
   BusinessStatus,
+  CategorySubcategory,
   PlatformCategory,
 } from '../../types/store';
+import {
+  mergeCategoriesWithDefaults,
+  slugifyCategorySegment,
+} from '../../utils/categoryTaxonomy';
 import { BrandMark } from '../BrandMark';
 
 type AdminTab = 'businesses' | 'categories' | 'settings';
@@ -109,14 +117,46 @@ export function AdminDashboard({
   } | null>(null);
   const [moderationReason, setModerationReason] = useState('');
 
-  // Category creation state
+  // Category creation & editing state
   const [newCatName, setNewCatName] = useState('');
-  const [newCatScope, setNewCatScope] = useState<'business' | 'product'>('business');
-  const [newCatOrder, setNewCatOrder] = useState('10');
+  const [newCatDescription, setNewCatDescription] = useState('');
+  const [newCatScope, setNewCatScope] = useState<'business' | 'product'>('product');
+  const [newCatOrder, setNewCatOrder] = useState('130');
   const [savingCategory, setSavingCategory] = useState(false);
+  const [seedingDefaults, setSeedingDefaults] = useState(false);
+  const [editingCategory, setEditingCategory] = useState<{
+    categoryId: string;
+    name: string;
+    description: string;
+    scope: 'business' | 'product';
+    isActive: boolean;
+    sortOrder: number;
+    subcategories: CategorySubcategory[];
+    existsInFirestore: boolean;
+  } | null>(null);
+  const [newSubName, setNewSubName] = useState('');
 
   // Settings save state
   const [savingSettings, setSavingSettings] = useState(false);
+  const [syncingIndex, setSyncingIndex] = useState(false);
+
+  const handleSyncSearchIndex = async () => {
+    setErrorMessage('');
+    setActionNotice('');
+    setSyncingIndex(true);
+    try {
+      const result = await syncAllPublishedSearchIndexesForAdmin();
+      setActionNotice(
+        `Marketplace search index synced: ${result.productsIndexed} products indexed across ${result.businessesScanned} businesses.`
+      );
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Failed to sync marketplace search index.'
+      );
+    } finally {
+      setSyncingIndex(false);
+    }
+  };
 
   const loadAdminData = useCallback(async () => {
     if (!authReady || !user || !isEmailVerified || !isSuperAdmin) {
@@ -225,6 +265,43 @@ export function AdminDashboard({
     }
   };
 
+  const mergedProductCategories = useMemo(
+    () => mergeCategoriesWithDefaults(categories),
+    [categories]
+  );
+
+  const businessCategories = useMemo(
+    () => categories.filter((c) => c.scope === 'business').sort((a, b) => a.sortOrder - b.sortOrder),
+    [categories]
+  );
+
+  const missingDefaultsCount = useMemo(
+    () => mergedProductCategories.filter((c) => !c.isFromFirestore).length,
+    [mergedProductCategories]
+  );
+
+  const handleSeedDefaultCategories = async () => {
+    setErrorMessage('');
+    setActionNotice('');
+    setSeedingDefaults(true);
+    try {
+      const created = await seedDefaultProductCategories();
+      const updated = await fetchPlatformCategories(true);
+      setCategories(updated);
+      setActionNotice(
+        created > 0
+          ? `Initialized ${created} default product ${created === 1 ? 'category' : 'categories'} in Firestore.`
+          : 'All 12 default product categories are already saved in Firestore.'
+      );
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Failed to initialize default categories.'
+      );
+    } finally {
+      setSeedingDefaults(false);
+    }
+  };
+
   const handleAddCategory = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setErrorMessage('');
@@ -237,11 +314,14 @@ export function AdminDashboard({
     try {
       await savePlatformCategory({
         name: newCatName,
+        description: newCatDescription,
         scope: newCatScope,
         isActive: true,
-        sortOrder: Number(newCatOrder) || 10,
+        sortOrder: Number(newCatOrder) || 130,
+        subcategories: newCatScope === 'product' ? [] : undefined,
       });
       setNewCatName('');
+      setNewCatDescription('');
       const updated = await fetchPlatformCategories(true);
       setCategories(updated);
       setActionNotice('Category saved.');
@@ -252,21 +332,124 @@ export function AdminDashboard({
     }
   };
 
-  const handleToggleCategory = async (cat: PlatformCategory) => {
+  const handleToggleCategory = async (cat: {
+    categoryId: string;
+    name: string;
+    description?: string;
+    scope: 'business' | 'product';
+    isActive: boolean;
+    sortOrder: number;
+    subcategories?: CategorySubcategory[];
+    isFromFirestore?: boolean;
+  }) => {
     setErrorMessage('');
     try {
+      const existsInFirestore =
+        cat.isFromFirestore ?? categories.some((c) => c.categoryId === cat.categoryId);
       await savePlatformCategory({
         name: cat.name,
+        slug: cat.categoryId,
+        description: cat.description,
         scope: cat.scope,
         isActive: !cat.isActive,
         sortOrder: cat.sortOrder,
-        existingId: cat.categoryId,
+        subcategories: cat.subcategories,
+        existingId: existsInFirestore ? cat.categoryId : undefined,
       });
-      setCategories((prev) =>
-        prev.map((c) => (c.categoryId === cat.categoryId ? { ...c, isActive: !c.isActive } : c))
+      const updated = await fetchPlatformCategories(true);
+      setCategories(updated);
+      setActionNotice(
+        `"${cat.name}" is now ${!cat.isActive ? 'active' : 'disabled'} in the marketplace.`
       );
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Failed to toggle category.');
+    }
+  };
+
+  const handleOpenCategoryEditor = (cat: {
+    categoryId: string;
+    name: string;
+    description?: string;
+    scope: 'business' | 'product';
+    isActive: boolean;
+    sortOrder: number;
+    subcategories?: CategorySubcategory[];
+    isFromFirestore?: boolean;
+  }) => {
+    setNewSubName('');
+    setEditingCategory({
+      categoryId: cat.categoryId,
+      name: cat.name,
+      description: cat.description || '',
+      scope: cat.scope,
+      isActive: cat.isActive,
+      sortOrder: cat.sortOrder,
+      subcategories: (cat.subcategories || []).map((s) => ({ ...s })),
+      existsInFirestore:
+        cat.isFromFirestore ?? categories.some((c) => c.categoryId === cat.categoryId),
+    });
+  };
+
+  const handleAddSubcategoryDraft = () => {
+    if (!editingCategory) return;
+    const clean = newSubName.trim();
+    if (clean.length < 2) {
+      setErrorMessage('Subcategory name must be at least 2 characters.');
+      return;
+    }
+    const id = slugifyCategorySegment(clean);
+    if (!id || id.length < 2) {
+      setErrorMessage('Subcategory name must contain letters or numbers.');
+      return;
+    }
+    if (editingCategory.subcategories.some((s) => s.id === id)) {
+      setErrorMessage(`Subcategory "${clean}" already exists.`);
+      return;
+    }
+    setErrorMessage('');
+    setEditingCategory({
+      ...editingCategory,
+      subcategories: [
+        ...editingCategory.subcategories,
+        {
+          id,
+          name: clean.slice(0, 60),
+          isActive: true,
+          sortOrder: (editingCategory.subcategories.length + 1) * 10,
+        },
+      ],
+    });
+    setNewSubName('');
+  };
+
+  const handleSaveCategoryEditor = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!editingCategory) return;
+    if (editingCategory.name.trim().length < 2) {
+      setErrorMessage('Category name must be at least 2 characters.');
+      return;
+    }
+    setSavingCategory(true);
+    setErrorMessage('');
+    try {
+      await savePlatformCategory({
+        name: editingCategory.name,
+        slug: editingCategory.categoryId,
+        description: editingCategory.description,
+        scope: editingCategory.scope,
+        isActive: editingCategory.isActive,
+        sortOrder: editingCategory.sortOrder,
+        subcategories: editingCategory.scope === 'product' ? editingCategory.subcategories : undefined,
+        existingId: editingCategory.existsInFirestore ? editingCategory.categoryId : undefined,
+      });
+      const updated = await fetchPlatformCategories(true);
+      setCategories(updated);
+      setActionNotice(`Saved updates to "${editingCategory.name}".`);
+      setEditingCategory(null);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Failed to save category updates.');
+    } finally {
+      setSavingCategory(false);
     }
   };
 
@@ -275,6 +458,7 @@ export function AdminDashboard({
     try {
       await deletePlatformCategory(categoryId);
       setCategories((prev) => prev.filter((c) => c.categoryId !== categoryId));
+      setActionNotice('Category deleted from Firestore.');
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Failed to delete category.');
     }
@@ -421,6 +605,15 @@ export function AdminDashboard({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleSyncSearchIndex()}
+              disabled={syncingIndex || loading}
+              className="min-h-10 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#FAF7F0] bg-[#0F2E22] hover:bg-[#174030] disabled:opacity-60 rounded-lg cursor-pointer"
+            >
+              <Database className={`w-3.5 h-3.5 text-[#E5C88B] ${syncingIndex ? 'animate-pulse' : ''}`} />
+              {syncingIndex ? 'Syncing Index...' : 'Sync Search Index'}
+            </button>
             <button
               type="button"
               onClick={() => void loadAdminData()}
@@ -672,113 +865,227 @@ export function AdminDashboard({
           </div>
         ) : activeTab === 'categories' ? (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <form
-              onSubmit={handleAddCategory}
-              className="lg:col-span-4 rounded-xl bg-white border border-[#0F2E22]/12 p-6 space-y-4 h-fit"
-            >
-              <h2 className="font-display text-xl font-semibold text-[#0F2E22]">
-                Add Platform Category
-              </h2>
-              <div>
-                <label htmlFor="cat-name" className="block text-xs font-semibold text-[#0F2E22] mb-1">
-                  Category Name *
-                </label>
-                <input
-                  id="cat-name"
-                  type="text"
-                  required
-                  value={newCatName}
-                  onChange={(e) => setNewCatName(e.target.value)}
-                  placeholder="e.g. Fashion & Tailoring"
-                  className="w-full min-h-10 px-3 py-2 text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
+            <div className="lg:col-span-4 space-y-4">
+              <form
+                onSubmit={handleAddCategory}
+                className="rounded-xl bg-white border border-[#0F2E22]/12 p-6 space-y-4"
+              >
+                <h2 className="font-display text-xl font-semibold text-[#0F2E22]">
+                  Add Platform Category
+                </h2>
                 <div>
-                  <label htmlFor="cat-scope" className="block text-xs font-semibold text-[#0F2E22] mb-1">
-                    Scope
-                  </label>
-                  <select
-                    id="cat-scope"
-                    value={newCatScope}
-                    onChange={(e) => setNewCatScope(e.target.value as 'business' | 'product')}
-                    className="w-full min-h-10 px-3 py-2 text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20"
-                  >
-                    <option value="business">Business</option>
-                    <option value="product">Product</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="cat-order" className="block text-xs font-semibold text-[#0F2E22] mb-1">
-                    Sort Order
+                  <label htmlFor="cat-name" className="block text-xs font-semibold text-[#0F2E22] mb-1">
+                    Category Name *
                   </label>
                   <input
-                    id="cat-order"
-                    type="number"
-                    min={0}
-                    max={1000}
-                    value={newCatOrder}
-                    onChange={(e) => setNewCatOrder(e.target.value)}
-                    className="w-full min-h-10 px-3 py-2 font-mono-num text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20"
+                    id="cat-name"
+                    type="text"
+                    required
+                    value={newCatName}
+                    onChange={(e) => setNewCatName(e.target.value)}
+                    placeholder="e.g. Agriculture & Farming"
+                    className="w-full min-h-10 px-3 py-2 text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20"
                   />
                 </div>
-              </div>
-              <button
-                type="submit"
-                disabled={savingCategory}
-                className="min-h-11 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#FAF7F0] bg-[#0F2E22] hover:bg-[#174030] rounded-lg cursor-pointer disabled:opacity-60"
-              >
-                <Plus className="w-4 h-4 text-[#E5C88B]" />
-                {savingCategory ? 'Saving...' : 'Add Category'}
-              </button>
-            </form>
+                <div>
+                  <label htmlFor="cat-desc" className="block text-xs font-semibold text-[#0F2E22] mb-1">
+                    Description
+                  </label>
+                  <textarea
+                    id="cat-desc"
+                    rows={2}
+                    maxLength={300}
+                    value={newCatDescription}
+                    onChange={(e) => setNewCatDescription(e.target.value)}
+                    placeholder="Shown on the public category page..."
+                    className="w-full px-3 py-2 text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="cat-scope" className="block text-xs font-semibold text-[#0F2E22] mb-1">
+                      Scope
+                    </label>
+                    <select
+                      id="cat-scope"
+                      value={newCatScope}
+                      onChange={(e) => setNewCatScope(e.target.value as 'business' | 'product')}
+                      className="w-full min-h-10 px-3 py-2 text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20"
+                    >
+                      <option value="product">Product</option>
+                      <option value="business">Business</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="cat-order" className="block text-xs font-semibold text-[#0F2E22] mb-1">
+                      Sort Order
+                    </label>
+                    <input
+                      id="cat-order"
+                      type="number"
+                      min={0}
+                      max={1000}
+                      value={newCatOrder}
+                      onChange={(e) => setNewCatOrder(e.target.value)}
+                      className="w-full min-h-10 px-3 py-2 font-mono-num text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingCategory}
+                  className="min-h-11 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#FAF7F0] bg-[#0F2E22] hover:bg-[#174030] rounded-lg cursor-pointer disabled:opacity-60"
+                >
+                  <Plus className="w-4 h-4 text-[#E5C88B]" />
+                  {savingCategory ? 'Saving...' : 'Add Category'}
+                </button>
+              </form>
 
-            <div className="lg:col-span-8 rounded-xl bg-white border border-[#0F2E22]/12 p-6 space-y-4">
-              <h2 className="font-display text-xl font-semibold text-[#0F2E22]">
-                Configured Categories ({categories.length})
-              </h2>
-              {categories.length === 0 ? (
-                <p className="text-sm text-[#475950]">
-                  No custom categories stored in Firestore yet. Default built-in categories remain
-                  available to storefronts.
-                </p>
-              ) : (
+              {missingDefaultsCount > 0 && (
+                <div className="rounded-xl bg-[#FAF7F0] border border-[#C59B48]/40 p-5 space-y-3">
+                  <p className="text-xs font-semibold text-[#8A631D] uppercase tracking-wider">
+                    Default Taxonomy Sync
+                  </p>
+                  <p className="text-xs text-[#475950] leading-relaxed">
+                    {missingDefaultsCount} of the 12 core product categories are running from
+                    built-in defaults and not yet persisted in Firestore.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={seedingDefaults}
+                    onClick={() => void handleSeedDefaultCategories()}
+                    className="min-h-10 w-full px-4 py-2 text-xs font-semibold text-[#0F2E22] bg-white border border-[#0F2E22]/20 hover:border-[#0F2E22] rounded-lg inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    {seedingDefaults ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Database className="w-3.5 h-3.5 text-[#8A631D]" />
+                    )}
+                    {seedingDefaults ? 'Initializing...' : 'Initialize Default 12 Categories'}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="lg:col-span-8 space-y-6">
+              <div className="rounded-xl bg-white border border-[#0F2E22]/12 p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display text-xl font-semibold text-[#0F2E22]">
+                    Product Categories ({mergedProductCategories.length})
+                  </h2>
+                  <span className="text-xs text-[#6B7A72]">
+                    Super Admin only · Protected by Firestore rules
+                  </span>
+                </div>
+
                 <ul className="divide-y divide-[#0F2E22]/10">
-                  {categories.map((cat) => (
+                  {mergedProductCategories.map((cat) => (
                     <li
                       key={cat.categoryId}
-                      className="py-3 flex flex-wrap items-center justify-between gap-3"
+                      className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
                     >
-                      <div>
-                        <p className="text-sm font-semibold text-[#0F2E22]">{cat.name}</p>
-                        <p className="text-xs text-[#6B7A72] font-mono-num">
-                          {cat.categoryId} · {cat.scope} · order {cat.sortOrder}
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-semibold text-[#0F2E22]">{cat.name}</p>
+                          <span className="text-[11px] font-mono-num text-[#6B7A72]">
+                            /{cat.slug}
+                          </span>
+                          {!cat.isFromFirestore && (
+                            <span className="text-[11px] font-medium text-[#8A631D]">
+                              · built-in default
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#475950] line-clamp-2 max-w-xl">
+                          {cat.description}
+                        </p>
+                        <p className="text-[11px] text-[#6B7A72]">
+                          {cat.subcategories.filter((s) => s.isActive).length} active subcategories
+                          {cat.subcategories.length > 0 &&
+                            `: ${cat.subcategories
+                              .filter((s) => s.isActive)
+                              .slice(0, 5)
+                              .map((s) => s.name)
+                              .join(', ')}${cat.subcategories.length > 5 ? '...' : ''}`}
                         </p>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenCategoryEditor(cat)}
+                          className="min-h-9 px-3 py-1.5 text-xs font-semibold text-[#0F2E22] bg-[#FAF7F0] hover:bg-[#EDE6D6] border border-[#0F2E22]/18 rounded-lg cursor-pointer whitespace-nowrap"
+                        >
+                          Edit &amp; Subs
+                        </button>
                         <button
                           type="button"
                           onClick={() => void handleToggleCategory(cat)}
-                          className={`min-h-9 px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer ${
+                          className={`min-h-9 px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer whitespace-nowrap ${
                             cat.isActive
                               ? 'text-[#166534] bg-[#EDF5F0] border-[#166534]/20'
                               : 'text-[#5E6E66] bg-[#FAF7F0] border-[#0F2E22]/15'
                           }`}
                         >
-                          {cat.isActive ? 'Active' : 'Disabled'}
+                          {cat.isActive ? 'Active' : 'Inactive'}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteCategory(cat.categoryId)}
-                          aria-label={`Delete ${cat.name}`}
-                          className="w-9 h-9 inline-flex items-center justify-center text-[#7A271A] hover:bg-[#FDF2F0] rounded-lg cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {cat.isFromFirestore && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteCategory(cat.categoryId)}
+                            aria-label={`Delete ${cat.name}`}
+                            className="w-9 h-9 inline-flex items-center justify-center text-[#7A271A] hover:bg-[#FDF2F0] rounded-lg cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </li>
                   ))}
                 </ul>
+              </div>
+
+              {businessCategories.length > 0 && (
+                <div className="rounded-xl bg-white border border-[#0F2E22]/12 p-6 space-y-4">
+                  <h2 className="font-display text-lg font-semibold text-[#0F2E22]">
+                    Business Categories ({businessCategories.length})
+                  </h2>
+                  <ul className="divide-y divide-[#0F2E22]/10">
+                    {businessCategories.map((cat) => (
+                      <li
+                        key={cat.categoryId}
+                        className="py-3 flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div>
+                          <p className="text-sm font-semibold text-[#0F2E22]">{cat.name}</p>
+                          <p className="text-xs text-[#6B7A72] font-mono-num">
+                            {cat.categoryId} · order {cat.sortOrder}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleCategory(cat)}
+                            className={`min-h-9 px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer ${
+                              cat.isActive
+                                ? 'text-[#166534] bg-[#EDF5F0] border-[#166534]/20'
+                                : 'text-[#5E6E66] bg-[#FAF7F0] border-[#0F2E22]/15'
+                            }`}
+                          >
+                            {cat.isActive ? 'Active' : 'Inactive'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteCategory(cat.categoryId)}
+                            aria-label={`Delete ${cat.name}`}
+                            className="w-9 h-9 inline-flex items-center justify-center text-[#7A271A] hover:bg-[#FDF2F0] rounded-lg cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               )}
             </div>
           </div>
@@ -931,6 +1238,218 @@ export function AdminDashboard({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Edit Category & Subcategories Modal */}
+      {editingCategory && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0A2118]/60 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-cat-title"
+          onClick={() => setEditingCategory(null)}
+        >
+          <form
+            onSubmit={handleSaveCategoryEditor}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white border border-[#0F2E22]/15 p-6 sm:p-7 shadow-2xl space-y-5"
+          >
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#0F2E22]/10">
+              <div>
+                <h3 id="edit-cat-title" className="font-display text-2xl font-semibold text-[#0F2E22]">
+                  Edit Category: {editingCategory.name}
+                </h3>
+                <p className="text-xs font-mono-num text-[#6B7A72] mt-0.5">
+                  Slug: /category/{editingCategory.categoryId}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingCategory(null)}
+                aria-label="Close category editor"
+                className="w-9 h-9 rounded-lg inline-flex items-center justify-center text-[#0F2E22] hover:bg-[#FAF7F0] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="sm:col-span-2">
+                <label htmlFor="edit-cat-name" className="block text-xs font-semibold text-[#0F2E22] mb-1">
+                  Category Name *
+                </label>
+                <input
+                  id="edit-cat-name"
+                  type="text"
+                  required
+                  value={editingCategory.name}
+                  onChange={(e) =>
+                    setEditingCategory({ ...editingCategory, name: e.target.value })
+                  }
+                  className="w-full min-h-10 px-3 py-2 text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-cat-order" className="block text-xs font-semibold text-[#0F2E22] mb-1">
+                  Sort Order
+                </label>
+                <input
+                  id="edit-cat-order"
+                  type="number"
+                  min={0}
+                  max={1000}
+                  value={editingCategory.sortOrder}
+                  onChange={(e) =>
+                    setEditingCategory({
+                      ...editingCategory,
+                      sortOrder: Number(e.target.value) || 0,
+                    })
+                  }
+                  className="w-full min-h-10 px-3 py-2 font-mono-num text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="edit-cat-desc" className="block text-xs font-semibold text-[#0F2E22] mb-1">
+                Category Description
+              </label>
+              <textarea
+                id="edit-cat-desc"
+                rows={2}
+                maxLength={300}
+                value={editingCategory.description}
+                onChange={(e) =>
+                  setEditingCategory({ ...editingCategory, description: e.target.value })
+                }
+                placeholder="Displayed at the top of the dedicated category page..."
+                className="w-full px-3 py-2 text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20"
+              />
+            </div>
+
+            <label className="inline-flex items-center gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={editingCategory.isActive}
+                onChange={(e) =>
+                  setEditingCategory({ ...editingCategory, isActive: e.target.checked })
+                }
+                className="w-4 h-4 accent-[#0F2E22]"
+              />
+              <span className="text-sm font-medium text-[#0F2E22]">
+                Active (visible to customers and selectable by business owners)
+              </span>
+            </label>
+
+            {editingCategory.scope === 'product' && (
+              <div className="pt-4 border-t border-[#0F2E22]/10 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-sm font-semibold text-[#0F2E22]">
+                    Subcategories ({editingCategory.subcategories.length}/30)
+                  </h4>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={newSubName}
+                    onChange={(e) => setNewSubName(e.target.value)}
+                    placeholder="Add new subcategory (e.g. Tailored Suits)"
+                    aria-label="New subcategory name"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddSubcategoryDraft();
+                      }
+                    }}
+                    className="flex-1 min-h-10 px-3 py-2 text-sm rounded-lg bg-[#FAF7F0] border border-[#0F2E22]/20"
+                  />
+                  <button
+                    type="button"
+                    disabled={editingCategory.subcategories.length >= 30}
+                    onClick={handleAddSubcategoryDraft}
+                    className="min-h-10 px-4 py-2 text-xs font-semibold text-[#0F2E22] bg-[#FAF7F0] hover:bg-[#EDE6D6] border border-[#0F2E22]/20 rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-[#8A631D]" />
+                    Add Subcategory
+                  </button>
+                </div>
+
+                {editingCategory.subcategories.length === 0 ? (
+                  <p className="text-xs text-[#6B7A72] py-2">
+                    No subcategories defined yet. Add one above to organize this category further.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-[#0F2E22]/10 max-h-60 overflow-y-auto pr-1">
+                    {editingCategory.subcategories.map((sub, idx) => (
+                      <li key={sub.id} className="py-2 flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={sub.name}
+                          aria-label={`Subcategory ${idx + 1} name`}
+                          onChange={(e) => {
+                            const nextSubs = editingCategory.subcategories.map((item, i) =>
+                              i === idx ? { ...item, name: e.target.value } : item
+                            );
+                            setEditingCategory({ ...editingCategory, subcategories: nextSubs });
+                          }}
+                          className="flex-1 min-w-0 min-h-9 px-2.5 py-1 text-sm rounded-md bg-white border border-[#0F2E22]/18"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextSubs = editingCategory.subcategories.map((item, i) =>
+                              i === idx ? { ...item, isActive: !item.isActive } : item
+                            );
+                            setEditingCategory({ ...editingCategory, subcategories: nextSubs });
+                          }}
+                          className={`min-h-9 px-2.5 py-1 text-xs font-semibold rounded-md border cursor-pointer shrink-0 ${
+                            sub.isActive
+                              ? 'text-[#166534] bg-[#EDF5F0] border-[#166534]/20'
+                              : 'text-[#5E6E66] bg-[#FAF7F0] border-[#0F2E22]/15'
+                          }`}
+                        >
+                          {sub.isActive ? 'Active' : 'Off'}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove subcategory ${sub.name}`}
+                          onClick={() => {
+                            const nextSubs = editingCategory.subcategories.filter(
+                              (_, i) => i !== idx
+                            );
+                            setEditingCategory({ ...editingCategory, subcategories: nextSubs });
+                          }}
+                          className="w-9 h-9 inline-flex items-center justify-center text-[#7A271A] hover:bg-[#FDF2F0] rounded-md cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#0F2E22]/10">
+              <button
+                type="button"
+                onClick={() => setEditingCategory(null)}
+                className="min-h-10 px-4 py-2 text-sm font-medium text-[#354B41] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingCategory}
+                className="min-h-11 px-6 py-2.5 text-sm font-semibold text-[#FAF7F0] bg-[#0F2E22] hover:bg-[#174030] rounded-lg inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              >
+                {savingCategory && <Loader2 className="w-4 h-4 animate-spin" />}
+                Save Changes
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

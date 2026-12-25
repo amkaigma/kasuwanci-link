@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ArrowRight, Loader2, Search, Store } from 'lucide-react';
 import {
   fetchMarketplaceProducts,
@@ -17,6 +17,7 @@ import {
 interface MarketplaceSectionProps {
   onOpenStorefront: (slug: string) => void;
   onBrowseAllShops: () => void;
+  onSearchMarketplace?: (query: string) => void;
   onOpenPortal: () => void;
   onExploreDemo: () => void;
 }
@@ -24,6 +25,7 @@ interface MarketplaceSectionProps {
 export function MarketplaceSection({
   onOpenStorefront,
   onBrowseAllShops,
+  onSearchMarketplace,
   onOpenPortal,
   onExploreDemo,
 }: MarketplaceSectionProps) {
@@ -33,7 +35,17 @@ export function MarketplaceSection({
   const [loadError, setLoadError] = useState('');
   const [activeTab, setActiveTab] = useState<'shops' | 'products'>('shops');
   const [searchQuery, setSearchQuery] = useState('');
+  const [heroProductQuery, setHeroProductQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
+
+  const handleHeroSearchSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (onSearchMarketplace) {
+      onSearchMarketplace(heroProductQuery.trim());
+    } else {
+      onBrowseAllShops();
+    }
+  };
 
   const loadMarketplace = useCallback(async () => {
     setLoading(true);
@@ -138,6 +150,33 @@ export function MarketplaceSection({
             <ArrowRight className="w-4 h-4 text-[#E5C88B]" />
           </button>
         </div>
+
+        {/* Prominent Marketplace-Wide Product Search Jump Bar */}
+        <form
+          onSubmit={handleHeroSearchSubmit}
+          role="search"
+          aria-label="Search marketplace products"
+          className="rounded-2xl bg-white border border-[#0F2E22]/12 p-3 sm:p-4 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center"
+        >
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 text-[#5E6E66] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={heroProductQuery}
+              onChange={(e) => setHeroProductQuery(e.target.value)}
+              placeholder="Search kaftans, shoes, electronics, food, or shop names..."
+              aria-label="Search all approved products"
+              className="w-full min-h-11 pl-10 pr-4 py-2 text-sm rounded-xl bg-[#FAF7F0] border border-[#0F2E22]/15 text-[#13221B] placeholder:text-[#6B7A72] focus:outline-none focus:border-[#0F2E22] focus:bg-white transition-colors"
+            />
+          </div>
+          <button
+            type="submit"
+            className="min-h-11 px-5 py-2.5 text-sm font-semibold text-[#FAF7F0] bg-[#0F2E22] hover:bg-[#174030] rounded-xl inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            Search Products
+            <ArrowRight className="w-4 h-4 text-[#E5C88B]" />
+          </button>
+        </form>
 
         {/* Discovery Controls — only shown when approved shops exist */}
         {shops.length > 0 && (

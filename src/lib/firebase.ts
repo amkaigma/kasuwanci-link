@@ -1,11 +1,38 @@
-import { initializeApp } from 'firebase/app';
+import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+} from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+
+function createFirestoreInstance() {
+  if (typeof window === 'undefined') {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+  try {
+    // Force long-polling in browser to prevent 10s streaming WebChannel hangs behind proxies, iframes, or mobile firewalls
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+        experimentalLongPollingOptions: {
+          timeoutSeconds: 20,
+        },
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 export const storage = getStorage(
   app,
@@ -65,12 +92,38 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection() {
+let onlineRecoveryBound = false;
+
+async function testConnection(retried = false) {
+  if (!firebaseConfig.projectId || !firebaseConfig.firestoreDatabaseId) {
+    console.error('Please check your Firebase configuration.');
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('the client is offline')) {
+      if (!retried && typeof window !== 'undefined') {
+        window.setTimeout(() => {
+          void testConnection(true);
+        }, 2000);
+        return;
+      }
+      if (typeof window !== 'undefined' && !onlineRecoveryBound) {
+        onlineRecoveryBound = true;
+        window.addEventListener(
+          'online',
+          () => {
+            onlineRecoveryBound = false;
+            void testConnection(true);
+          },
+          { once: true }
+        );
+      }
+      console.warn(
+        'Cloud Firestore could not be reached right now (transient network or offline state). It will reconnect automatically when available.'
+      );
     }
   }
 }

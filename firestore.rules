@@ -95,6 +95,12 @@ service cloud.firestore {
         get(/databases/$(database)/documents/businesses/$(businessId)).data.isPublished == true;
     }
 
+    function isApprovedAndPublishedAfterBusiness(businessId) {
+      return existsAfter(/databases/$(database)/documents/businesses/$(businessId)) &&
+        getAfter(/databases/$(database)/documents/businesses/$(businessId)).data.status == 'approved' &&
+        getAfter(/databases/$(database)/documents/businesses/$(businessId)).data.isPublished == true;
+    }
+
     // Order Line Item & Trusted Price Verification Helpers
     function isValidOrderItem(item) {
       return item is map &&
@@ -292,8 +298,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'productId', 'businessId', 'tenantId', 'ownerId', 'name', 'description',
-          'price', 'category', 'imageUrl', 'imageStoragePath', 'sizes', 'isAvailable',
-          'createdAt', 'updatedAt'
+          'price', 'category', 'categoryId', 'subcategoryId', 'subcategoryName',
+          'imageUrl', 'imageStoragePath', 'sizes', 'isAvailable', 'createdAt', 'updatedAt'
         ]) &&
         data.productId is string && data.productId == productId && isValidId(data.productId) &&
         data.businessId is string && data.businessId == businessId &&
@@ -303,6 +309,9 @@ service cloud.firestore {
         (!('description' in data) || (data.description is string && data.description.size() <= 800)) &&
         data.price is number && data.price > 0 && data.price <= 100000000 &&
         data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
+        (!('categoryId' in data) || isValidSlug(data.categoryId)) &&
+        (!('subcategoryId' in data) || (isValidSlug(data.subcategoryId) && 'categoryId' in data)) &&
+        (!('subcategoryName' in data) || (data.subcategoryName is string && data.subcategoryName.size() >= 2 && data.subcategoryName.size() <= 60)) &&
         (!('imageUrl' in data) || isSafeMediaUrl(data.imageUrl)) &&
         (!('imageStoragePath' in data) || isValidStoragePath(data.imageStoragePath, 'businesses/' + businessId + '/products/')) &&
         (!('sizes' in data) || (
@@ -377,15 +386,33 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSubcategoryItem(sub) {
+      return sub is map &&
+        sub.keys().hasAll(['id', 'name', 'isActive', 'sortOrder']) &&
+        sub.keys().hasOnly(['id', 'name', 'description', 'isActive', 'sortOrder']) &&
+        sub.id is string && sub.id.size() >= 2 && sub.id.size() <= 64 && sub.id.matches('^[a-z0-9\\-]+$') &&
+        sub.name is string && sub.name.size() >= 2 && sub.name.size() <= 60 &&
+        (!('description' in sub) || (sub.description is string && sub.description.size() <= 200)) &&
+        sub.isActive is bool &&
+        sub.sortOrder is int && sub.sortOrder >= 0 && sub.sortOrder <= 1000;
+    }
+
     // Validation Blueprint: Category
     function isValidCategory(data, categoryId) {
       return data.keys().hasAll(['categoryId', 'name', 'scope', 'isActive', 'sortOrder', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['categoryId', 'name', 'scope', 'isActive', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['categoryId', 'slug', 'name', 'description', 'scope', 'isActive', 'sortOrder', 'subcategories', 'createdAt', 'updatedAt']) &&
         data.categoryId is string && data.categoryId == categoryId && isValidSlug(data.categoryId) &&
+        (!('slug' in data) || isValidSlug(data.slug)) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
         data.scope in ['business', 'product'] &&
         data.isActive is bool &&
         data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        (!('subcategories' in data) || (
+          data.subcategories is list &&
+          data.subcategories.size() <= 30 &&
+          (data.subcategories.size() == 0 || isValidSubcategoryItem(data.subcategories[0]))
+        )) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -400,6 +427,67 @@ service cloud.firestore {
         (!('supportWhatsApp' in data) || (data.supportWhatsApp is string && data.supportWhatsApp.size() <= 20)) &&
         data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 160 &&
         data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: MarketplaceProductIndex (Public search index, zero PII)
+    function isValidMarketplaceProduct(data, indexId) {
+      return data.keys().hasAll([
+          'indexId', 'productId', 'businessId', 'tenantId', 'shopSlug', 'shopName',
+          'shopLocation', 'shopCategory', 'name', 'nameLower', 'price', 'category',
+          'isAvailable', 'isPubliclyVisible', 'searchKeywords', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'indexId', 'productId', 'businessId', 'tenantId', 'shopSlug', 'shopName',
+          'shopLocation', 'shopCategory', 'name', 'nameLower', 'description', 'price',
+          'category', 'categoryId', 'subcategoryId', 'subcategoryName',
+          'imageUrl', 'sizes', 'isAvailable', 'isPubliclyVisible',
+          'searchKeywords', 'createdAt', 'updatedAt'
+        ]) &&
+        data.indexId is string && data.indexId == indexId &&
+        data.productId is string && isValidId(data.productId) &&
+        data.businessId is string && isValidId(data.businessId) &&
+        data.indexId == data.businessId + '_' + data.productId &&
+        data.tenantId is string && isValidId(data.tenantId) &&
+        data.shopSlug is string && isValidSlug(data.shopSlug) &&
+        !(data.shopSlug in ['admin', 'login', 'register', 'dashboard', 'shops', 'shop', 'api', 'uploads', 'demo', 'support', 'settings']) &&
+        data.shopName is string && data.shopName.size() >= 2 && data.shopName.size() <= 120 &&
+        data.shopLocation is string && data.shopLocation.size() >= 2 && data.shopLocation.size() <= 100 &&
+        data.shopCategory is string && data.shopCategory.size() >= 2 && data.shopCategory.size() <= 60 &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.nameLower is string && data.nameLower.size() >= 2 && data.nameLower.size() <= 120 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 800)) &&
+        data.price is number && data.price > 0 && data.price <= 100000000 &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
+        (!('categoryId' in data) || isValidSlug(data.categoryId)) &&
+        (!('subcategoryId' in data) || (isValidSlug(data.subcategoryId) && 'categoryId' in data)) &&
+        (!('subcategoryName' in data) || (data.subcategoryName is string && data.subcategoryName.size() >= 2 && data.subcategoryName.size() <= 60)) &&
+        (!('imageUrl' in data) || isSafeMediaUrl(data.imageUrl)) &&
+        (!('sizes' in data) || (
+          data.sizes is list && data.sizes.size() >= 1 && data.sizes.size() <= 10 &&
+          data.sizes[0] is string && data.sizes[0].size() >= 1 && data.sizes[0].size() <= 40
+        )) &&
+        data.isAvailable is bool &&
+        data.isPubliclyVisible is bool &&
+        data.isPubliclyVisible == isApprovedAndPublishedAfterBusiness(data.businessId) &&
+        data.searchKeywords is list && data.searchKeywords.size() >= 1 && data.searchKeywords.size() <= 40 &&
+        data.searchKeywords[0] is string && data.searchKeywords[0].size() >= 1 && data.searchKeywords[0].size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function optionalFieldMatches(prod, data, field) {
+      return ((field in prod) == (field in data)) && (!(field in data) || prod[field] == data[field]);
+    }
+
+    function marketplaceIndexMatchesProduct(data) {
+      return existsAfter(/databases/$(database)/documents/businesses/$(data.businessId)/products/$(data.productId)) &&
+        getAfter(/databases/$(database)/documents/businesses/$(data.businessId)/products/$(data.productId)).data.businessId == data.businessId &&
+        getAfter(/databases/$(database)/documents/businesses/$(data.businessId)/products/$(data.productId)).data.tenantId == data.tenantId &&
+        getAfter(/databases/$(database)/documents/businesses/$(data.businessId)/products/$(data.productId)).data.price == data.price &&
+        getAfter(/databases/$(database)/documents/businesses/$(data.businessId)/products/$(data.productId)).data.isAvailable == data.isAvailable &&
+        getAfter(/databases/$(database)/documents/businesses/$(data.businessId)/products/$(data.productId)).data.category == data.category &&
+        optionalFieldMatches(getAfter(/databases/$(database)/documents/businesses/$(data.businessId)/products/$(data.productId)).data, data, 'categoryId') &&
+        optionalFieldMatches(getAfter(/databases/$(database)/documents/businesses/$(data.businessId)/products/$(data.productId)).data, data, 'subcategoryId');
     }
 
     // Connection check document (startup SDK check)
@@ -520,8 +608,8 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'description', 'price', 'category', 'imageUrl', 'imageStoragePath',
-            'sizes', 'isAvailable', 'updatedAt'
+            'name', 'description', 'price', 'category', 'categoryId', 'subcategoryId',
+            'subcategoryName', 'imageUrl', 'imageStoragePath', 'sizes', 'isAvailable', 'updatedAt'
           ]);
 
         allow delete: if isValidId(businessId) && isValidId(productId) &&
@@ -690,7 +778,7 @@ service cloud.firestore {
 
     // Platform Categories
     match /categories/{categoryId} {
-      allow get: if isValidSlug(categoryId) && (existing().isActive == true || isSuperAdmin());
+      allow get: if isValidSlug(categoryId) && (resource == null || existing().isActive == true || isSuperAdmin());
       allow list: if existing().isActive == true || isSuperAdmin();
       allow create: if isValidSlug(categoryId) && isSuperAdmin() &&
         isValidCategory(incoming(), categoryId) &&
@@ -701,7 +789,9 @@ service cloud.firestore {
         incoming().categoryId == existing().categoryId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'scope', 'isActive', 'sortOrder', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'slug', 'name', 'description', 'scope', 'isActive', 'sortOrder', 'subcategories', 'updatedAt'
+        ]);
       allow delete: if isValidSlug(categoryId) && isSuperAdmin();
     }
 
@@ -720,6 +810,46 @@ service cloud.firestore {
           'onboardingMode', 'allowRegistration', 'supportWhatsApp', 'updatedBy', 'updatedAt'
         ]);
       allow delete: if false;
+    }
+
+    // Public Marketplace Search Index (Zero PII; public list/get strictly gated on isPubliclyVisible)
+    match /marketplace_products/{indexId} {
+      allow get: if isValidId(indexId) && (
+        resource == null ||
+        existing().isPubliclyVisible == true ||
+        canManageBusiness(existing().businessId) ||
+        isSuperAdmin()
+      );
+      allow list: if existing().isPubliclyVisible == true ||
+        isSuperAdmin();
+
+      allow create: if isValidId(indexId) &&
+        isValidMarketplaceProduct(incoming(), indexId) &&
+        (canManageBusiness(incoming().businessId) || isSuperAdmin()) &&
+        incoming().tenantId == getAfter(/databases/$(database)/documents/businesses/$(incoming().businessId)).data.tenantId &&
+        incoming().shopSlug == getAfter(/databases/$(database)/documents/businesses/$(incoming().businessId)).data.slug &&
+        marketplaceIndexMatchesProduct(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(indexId) &&
+        isValidMarketplaceProduct(incoming(), indexId) &&
+        incoming().indexId == existing().indexId &&
+        incoming().productId == existing().productId &&
+        incoming().businessId == existing().businessId &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().shopSlug == existing().shopSlug &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (canManageBusiness(existing().businessId) && marketplaceIndexMatchesProduct(incoming())) ||
+          (isSuperAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isPubliclyVisible', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(indexId) && (
+        canManageBusiness(existing().businessId) ||
+        isSuperAdmin()
+      );
     }
   }
 }

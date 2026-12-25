@@ -164,6 +164,9 @@ export interface BusinessProduct {
   description?: string;
   price: number;
   category: string;
+  categoryId?: string;
+  subcategoryId?: string;
+  subcategoryName?: string;
   imageUrl?: string;
   imageStoragePath?: string;
   sizes?: string[];
@@ -211,12 +214,23 @@ export interface TenantCustomer {
   updatedAt?: Timestamp;
 }
 
+export interface CategorySubcategory {
+  id: string;
+  name: string;
+  description?: string;
+  isActive: boolean;
+  sortOrder: number;
+}
+
 export interface PlatformCategory {
   categoryId: string;
+  slug?: string;
   name: string;
+  description?: string;
   scope: 'business' | 'product';
   isActive: boolean;
   sortOrder: number;
+  subcategories?: CategorySubcategory[];
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -227,5 +241,31 @@ export interface PlatformSettings {
   allowRegistration: boolean;
   supportWhatsApp?: string;
   updatedBy: string;
+  updatedAt?: Timestamp;
+}
+
+export interface MarketplaceProductIndex {
+  indexId: string;
+  productId: string;
+  businessId: string;
+  tenantId: string;
+  shopSlug: string;
+  shopName: string;
+  shopLocation: string;
+  shopCategory: string;
+  name: string;
+  nameLower: string;
+  description?: string;
+  price: number;
+  category: string;
+  categoryId?: string;
+  subcategoryId?: string;
+  subcategoryName?: string;
+  imageUrl?: string;
+  sizes?: string[];
+  isAvailable: boolean;
+  isPubliclyVisible: boolean;
+  searchKeywords: string[];
+  createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

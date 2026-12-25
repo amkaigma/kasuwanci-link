@@ -107,6 +107,13 @@ export function Navbar({ onNavigate, onNavigateRoute }: NavbarProps) {
             ))}
             <button
               type="button"
+              onClick={() => handleRouteClick('/categories')}
+              className="flex items-center min-h-11 px-3 rounded-lg text-base font-medium text-[#13221B] hover:bg-[#0F2E22]/5 transition-colors text-left cursor-pointer"
+            >
+              Browse Categories
+            </button>
+            <button
+              type="button"
               onClick={() => handleRouteClick('/shops')}
               className="flex items-center min-h-11 px-3 rounded-lg text-base font-medium text-[#13221B] hover:bg-[#0F2E22]/5 transition-colors text-left cursor-pointer"
             >

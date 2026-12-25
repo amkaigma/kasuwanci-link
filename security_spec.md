@@ -50,3 +50,6 @@
 20. **Reserved route slug hijack:** Owner creates a business/shop with `slug: 'admin'`, `'dashboard'`, or `'shops'`.
 21. **Invalid opening status injection:** Owner writes an undocumented `openingStatus` value outside `['open', 'closed', 'by_appointment']`.
 22. **Cross-tenant banner path link:** Business A sets `bannerStoragePath: 'businesses/biz_B/banner/cover.jpg'`.
+23. **Unpublished/pending product indexing:** Owner writes `marketplace_products/biz_pending_p1` with `isPubliclyVisible: true` while parent business is `pending`, `rejected`, `suspended`, or `isPublished: false`.
+24. **Cross-tenant search index poisoning:** Owner B creates or modifies `marketplace_products/biz_A_p1` referencing Business A's ID or tenant ID.
+25. **Public PII leak in search index:** Caller attempts to inject `ownerEmail`, `phone`, or `whatsappNumber` shadow fields into `marketplace_products`.

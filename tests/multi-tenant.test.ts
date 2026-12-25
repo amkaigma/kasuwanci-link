@@ -38,6 +38,7 @@ test('1. Schema Blueprint, Firestore Rules & Storage Rules parity for Phase 1.5 
     '/businesses/{businessId}/customers/{customerId}',
     '/categories/{categoryId}',
     '/platform_settings/{settingKey}',
+    '/marketplace_products/{indexId}',
   ];
 
   for (const colPath of requiredCollections) {
@@ -144,6 +145,44 @@ test('1. Schema Blueprint, Firestore Rules & Storage Rules parity for Phase 1.5 
   assert.match(platformService, /export const RESERVED_SHOP_SLUGS/);
   assert.match(platformService, /export async function checkSlugAvailability/);
   assert.match(platformService, /export async function fetchMarketplaceProducts/);
+  assert.match(platformService, /export async function searchMarketplaceProducts/);
+  assert.match(platformService, /export async function syncBusinessSearchIndex/);
+  assert.match(platformService, /export async function syncAllPublishedSearchIndexesForAdmin/);
+
+  // Phase 3.1 marketplace_products index hardening in firestore.rules
+  assert.match(firestoreRules, /match \/marketplace_products\/\{indexId\}/);
+  assert.match(firestoreRules, /isValidMarketplaceProduct\(incoming\(\), indexId\)/);
+  assert.match(firestoreRules, /isApprovedAndPublishedAfterBusiness\(data\.businessId\)/);
+  assert.match(firestoreRules, /marketplaceIndexMatchesProduct\(incoming\(\)\)/);
+  assert.match(firestoreRules, /incoming\(\)\.shopSlug == getAfter\(\/databases\/\$\(database\)\/documents\/businesses\/\$\(incoming\(\)\.businessId\)\)\.data\.slug/);
+  assert.match(firestoreRules, /incoming\(\)\.shopSlug == existing\(\)\.shopSlug/);
+  assert.match(firestoreRules, /!\(data\.shopSlug in \['admin', 'login', 'register', 'dashboard', 'shops', 'shop', 'api', 'uploads', 'demo', 'support', 'settings'\]\)/);
+  assert.match(firestoreRules, /incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['isPubliclyVisible', 'updatedAt'\]\)/);
+
+  // Zero PII in MarketplaceProductIndex schema
+  const indexProps = Object.keys(blueprint.entities.MarketplaceProductIndex.properties || {});
+  for (const forbidden of ['customerName', 'customerPhone', 'email', 'ownerId', 'whatsappNumber', 'storefrontPhone', 'deliveryLocation']) {
+    assert.ok(!indexProps.includes(forbidden), `MarketplaceProductIndex must not expose PII field ${forbidden}`);
+  }
+
+  // Phase 3.2 structured category & subcategory blueprint/rules invariants
+  assert.ok(blueprint.entities.Product.properties?.categoryId);
+  assert.ok(blueprint.entities.Product.properties?.subcategoryId);
+  assert.ok(blueprint.entities.Product.properties?.subcategoryName);
+  assert.ok(blueprint.entities.MarketplaceProductIndex.properties?.categoryId);
+  assert.ok(blueprint.entities.MarketplaceProductIndex.properties?.subcategoryId);
+  assert.ok(blueprint.entities.MarketplaceProductIndex.properties?.subcategoryName);
+  assert.ok(blueprint.entities.Category.properties?.slug);
+  assert.ok(blueprint.entities.Category.properties?.description);
+  assert.ok(blueprint.entities.Category.properties?.subcategories);
+  assert.match(firestoreRules, /isValidSubcategoryItem\(/);
+  assert.match(firestoreRules, /optionalFieldMatches\(/);
+  assert.match(firestoreRules, /match \/categories\/\{categoryId\}[\s\S]*isSuperAdmin\(\)/);
+
+  // Firebase singleton app guard & browser long-polling config
+  const firebaseLib = fs.readFileSync(path.join(ROOT, 'src/lib/firebase.ts'), 'utf-8');
+  assert.match(firebaseLib, /getApps\(\)\.length > 0 \? getApp\(\) : initializeApp/);
+  assert.match(firebaseLib, /experimentalForceLongPolling:\s*true/);
 
   // Marketplace & single-shop cart invariants
   const marketplaceSection = fs.readFileSync(
@@ -270,7 +309,17 @@ test('2. Live server API endpoints, upload disabling & quote validation respond 
   assert.equal(missingApi.status, 404);
 
   // SPA routes serve HTML cleanly
-  for (const route of ['/', '/shops', '/login', '/register', '/dashboard', '/admin', '/shop/sample']) {
+  for (const route of [
+    '/',
+    '/shops',
+    '/categories',
+    '/category/fashion-clothing',
+    '/login',
+    '/register',
+    '/dashboard',
+    '/admin',
+    '/shop/sample',
+  ]) {
     const res = await fetch(`${APP_BASE_URL}${route}`);
     assert.equal(res.status, 200, `SPA route ${route} should return 200`);
     const html = await res.text();
@@ -375,4 +424,113 @@ test('3. Deployed Firestore Security Rules reject unauthorized public access, st
     }
   );
   assert.equal(spoofOrderRes.status, 403);
+
+  // Phase 3.1: Public query on marketplace_products filtered by isPubliclyVisible == true must succeed (200)
+  const publicIndexQuery = await fetch(
+    `${FIRESTORE_REST_BASE}:runQuery?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'marketplace_products' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'isPubliclyVisible' },
+              op: 'EQUAL',
+              value: { booleanValue: true },
+            },
+          },
+          limit: 10,
+        },
+      }),
+    }
+  );
+  assert.equal(
+    publicIndexQuery.status,
+    200,
+    'Public search query on marketplace_products filtered by isPubliclyVisible == true must succeed'
+  );
+
+  // Unfiltered list on marketplace_products must be denied (403)
+  const unfilteredIndexRes = await fetch(
+    `${FIRESTORE_REST_BASE}/marketplace_products?key=${encodeURIComponent(firebaseConfig.apiKey)}`
+  );
+  assert.equal(unfilteredIndexRes.status, 403, 'Unfiltered public list on marketplace_products must be denied');
+
+  // Unauthenticated spoofed write to marketplace_products must be denied (403)
+  const spoofIndexRes = await fetch(
+    `${FIRESTORE_REST_BASE}/marketplace_products/biz_spoof_prod_1?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          indexId: { stringValue: 'biz_spoof_prod_1' },
+          businessId: { stringValue: 'biz_spoof' },
+          productId: { stringValue: 'prod_1' },
+          isPubliclyVisible: { booleanValue: true },
+        },
+      }),
+    }
+  );
+  assert.equal(spoofIndexRes.status, 403, 'Spoofed write to marketplace_products must be denied');
+
+  // Phase 3.2: Public query on active categories succeeds (200); unauthorized write must fail (403)
+  const publicCatsQuery = await fetch(
+    `${FIRESTORE_REST_BASE}:runQuery?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'categories' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'isActive' },
+              op: 'EQUAL',
+              value: { booleanValue: true },
+            },
+          },
+          limit: 20,
+        },
+      }),
+    }
+  );
+  assert.equal(
+    publicCatsQuery.status,
+    200,
+    'Public query on /categories filtered by isActive == true must succeed'
+  );
+
+  const spoofCategoryWrite = await fetch(
+    `${FIRESTORE_REST_BASE}/categories/merchant-custom-cat?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          categoryId: { stringValue: 'merchant-custom-cat' },
+          name: { stringValue: 'Merchant Custom Cat' },
+          scope: { stringValue: 'product' },
+          isActive: { booleanValue: true },
+          sortOrder: { integerValue: '1' },
+        },
+      }),
+    }
+  );
+  assert.equal(
+    spoofCategoryWrite.status,
+    403,
+    'Non-admin/unauthenticated write to /categories must be denied'
+  );
+
+  // Startup connection check path must be reachable (200 or 404 when doc not created, never 403/500)
+  const testConnRes = await fetch(
+    `${FIRESTORE_REST_BASE}/test/connection?key=${encodeURIComponent(firebaseConfig.apiKey)}`
+  );
+  assert.ok(
+    testConnRes.status === 200 || testConnRes.status === 404,
+    `Expected 200 or 404 on /test/connection, got ${testConnRes.status}`
+  );
 });
